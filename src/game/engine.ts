@@ -179,7 +179,7 @@ export class FriendsHorrorEngine {
       this.settings.fov,
       Math.max(1, container.clientWidth) / Math.max(1, container.clientHeight),
       0.1,
-      140,
+      190,
     );
 
     this.renderer = new THREE.WebGLRenderer({
@@ -213,7 +213,7 @@ export class FriendsHorrorEngine {
     this.scene.add(this.keyDirLight);
 
     // Player flashlight cone
-    this.flashlight = new THREE.SpotLight(0xfff1d6, 58, 38, Math.PI / 5.2, 0.55, 1.35);
+    this.flashlight = new THREE.SpotLight(0xfff1d6, 58, 48, Math.PI / 5.2, 0.55, 1.25);
     this.flashlightTarget = new THREE.Object3D();
     this.scene.add(this.flashlight);
     this.scene.add(this.flashlightTarget);
@@ -694,6 +694,7 @@ export class FriendsHorrorEngine {
       bobPhase: Math.random() * Math.PI * 2,
       windupTimer: 0,
       closeCallCooldown: 0,
+      spotCooldown: 0,
     };
 
     return { ai, data, group, faceMesh, auraMesh, shadowMesh, texture: tex };
@@ -819,6 +820,7 @@ export class FriendsHorrorEngine {
       this.lastDragX = e.clientX;
       this.lastDragY = e.clientY;
       this.audio.unlock();
+      this.preloadAllEnemyClips();
       if (!this.isPointerLocked) {
         this.requestPointerLock();
       }
@@ -1088,7 +1090,7 @@ export class FriendsHorrorEngine {
         const kp = this.builtMap.keyPickups[i];
         if (kp.collected) continue;
         const dist = Math.hypot(kp.x - this.player.x, kp.z - this.player.z);
-        if (dist < 1.85) {
+        if (dist < 2.0) {
           kp.collected = true;
           kp.group.visible = false;
           this.keysCollected += 1;
@@ -1110,7 +1112,7 @@ export class FriendsHorrorEngine {
         const bs = this.builtMap.breakerSwitches[i];
         if (bs.flipped) continue;
         const dist = Math.hypot(bs.x - this.player.x, bs.z - this.player.z);
-        if (dist < 2.05) {
+        if (dist < 2.2) {
           bs.flipped = true;
           bs.leverMesh.rotation.x = -0.55;
           bs.lampMat.color.setHex(0x00e5ff);
@@ -1136,7 +1138,7 @@ export class FriendsHorrorEngine {
           this.builtMap.bonusTape.x - this.player.x,
           this.builtMap.bonusTape.z - this.player.z,
         );
-        if (tDist < 1.9) {
+        if (tDist < 2.0) {
           this.builtMap.bonusTape.collected = true;
           this.builtMap.bonusTape.group.visible = false;
           this.tapeCollected = true;
@@ -1151,7 +1153,7 @@ export class FriendsHorrorEngine {
           this.builtMap.escapeDoor.x - this.player.x,
           this.builtMap.escapeDoor.z - this.player.z,
         );
-        if (dDist < 2.15) {
+        if (dDist < 2.35) {
           this.finalizeVictory();
           return;
         }
@@ -1189,13 +1191,20 @@ export class FriendsHorrorEngine {
         dt,
       );
 
-      // Push enemy away from walls cleanly
-      const er = resolveCircleCollisions(e.ai.x, e.ai.z, 0.55, this.colliders);
+      // Push enemy away from walls cleanly matching face visual core
+      const er = resolveCircleCollisions(e.ai.x, e.ai.z, 0.62, this.colliders);
       e.ai.x = er.x;
       e.ai.z = er.z;
 
       if (stepRes.triggeredSpotTelegraph) {
-        this.audio.playSpotSting(e.data.soundPitch);
+        this.audio.playEnemySpotSound(
+          e.ai.id,
+          e.ai.x,
+          1.6,
+          e.ai.z,
+          e.data.soundClips,
+          e.data.soundPitch,
+        );
       }
       if (stepRes.triggeredCloseCall) {
         this.closeCalls += 1;
@@ -1218,7 +1227,7 @@ export class FriendsHorrorEngine {
       e.group.quaternion.copy(_billboardQuat);
 
       // 3D positional monster footsteps + multi-clip random custom monster voice lines (no buzz!)
-      const soundIntensity = Math.max(0, Math.min(1, 1 - stepRes.distance / 28));
+      const soundIntensity = Math.max(0, Math.min(1, 1 - stepRes.distance / 40));
       const enemySpeed = Math.hypot(e.ai.vx, e.ai.vz);
       this.audio.syncEnemySound(
         e.ai.id,
@@ -1378,7 +1387,7 @@ export class FriendsHorrorEngine {
     const relAngle = worldAngle - this.player.yaw;
     return {
       angleRad: -relAngle,
-      distNorm: Math.max(0.08, Math.min(1, dist / 32)),
+      distNorm: Math.max(0.08, Math.min(1, dist / 52)),
       color,
     };
   }

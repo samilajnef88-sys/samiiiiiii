@@ -10,6 +10,39 @@
         "style": "survivor",
         "accessory": "backpack"
       }
+    },
+    "usr-my0ildvt-1xipss": {
+      "playerId": "usr-my0ildvt-1xipss",
+      "name": "Survivor35",
+      "friendCode": "SURV-7195",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "halo"
+      }
+    },
+    "usr-my0jrco3-7ytwm2": {
+      "playerId": "usr-my0jrco3-7ytwm2",
+      "name": "Survivor98",
+      "friendCode": "SURV-1970",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    },
+    "usr-my0jrtdr-2ufqzm": {
+      "playerId": "usr-my0jrtdr-2ufqzm",
+      "name": "Survivor55",
+      "friendCode": "SURV-1077",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
     }
   },
   "friendships": [],

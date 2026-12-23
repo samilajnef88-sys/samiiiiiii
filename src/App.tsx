@@ -32,12 +32,20 @@ import { FriendsHorrorEngine } from './game/engine';
 import {
   buildPresetEnemies,
   deleteEnemyFromDb,
+  deleteServerEntity,
+  fetchServerEntities,
   loadClearedLevels,
-  loadEnemiesFromDb,
+  loadDeletedEntityIds,
+  loadEnemiesRawFromDb,
   loadSavedSettings,
+  markEntityDeletedLocally,
+  mergeEntityRosters,
+  replaceAllEnemiesInDb,
   saveClearedLevels,
   saveEnemyToDb,
+  saveServerEntity,
   saveSettings,
+  unmarkEntityDeletedLocally,
 } from './utils/enemyStorage';
 import { loadPlayerProfile, savePlayerProfile } from './utils/playerProfile';
 import { MultiplayerRoomClient } from './utils/multiplayerClient';
@@ -130,18 +138,42 @@ export default function App() {
   profileRef.current = profile;
   clearedRef.current = clearedLevels;
 
-  // Load persisted custom enemies from IndexedDB on mount
+  // Load persisted custom enemies from BOTH IndexedDB and permanent server file (.data/entities.json)
+  // so player cards are ALWAYS saved across game updates and synced across players.
   useEffect(() => {
     let active = true;
-    loadEnemiesFromDb()
-      .then((list) => {
-        if (!active) return;
-        setEnemies(list);
-        engineRef.current?.updateRoster(list);
-      })
-      .catch(() => {
-        // Preset enemies already loaded
-      });
+    (async () => {
+      const [localRaw, serverList] = await Promise.all([
+        loadEnemiesRawFromDb(),
+        fetchServerEntities(),
+      ]);
+      if (!active) return;
+
+      const deletedIds = loadDeletedEntityIds();
+      const seededLocal =
+        localRaw.length > 0
+          ? localRaw
+          : buildPresetEnemies().filter((p) => !deletedIds.has(p.id));
+      const { merged, toPushToServer } = mergeEntityRosters(seededLocal, serverList, deletedIds);
+
+      // Push any local-only custom cards (e.g. from before server storage existed) to .data/entities.json
+      if (toPushToServer.length > 0) {
+        for (const item of toPushToServer) {
+          void saveServerEntity(item);
+        }
+      }
+
+      const finalList =
+        merged.length > 0
+          ? merged
+          : buildPresetEnemies().filter((p) => !deletedIds.has(p.id));
+
+      setEnemies(finalList);
+      engineRef.current?.updateRoster(finalList);
+      await replaceAllEnemiesInDb(finalList);
+    })().catch(() => {
+      // Preset enemies already loaded
+    });
     return () => {
       active = false;
     };
@@ -185,6 +217,21 @@ export default function App() {
       },
       onRoomInvite: (invite) => {
         setInviteNotice(invite);
+      },
+      onEntitiesUpdate: (serverEntities) => {
+        const deletedIds = loadDeletedEntityIds();
+        setEnemies((prev) => {
+          // Keep any local presets or unsynced custom cards merged with authoritative server list
+          const localPresets = prev.filter((e) => e.isPreset && !deletedIds.has(e.id));
+          const { merged } = mergeEntityRosters(localPresets, serverEntities, deletedIds);
+          const next =
+            merged.length > 0
+              ? merged
+              : buildPresetEnemies().filter((p) => !deletedIds.has(p.id));
+          engineRef.current?.updateRoster(next);
+          void replaceAllEnemiesInDb(next);
+          return next;
+        });
       },
       onError: (msg) => setMpError(msg),
     });
@@ -326,8 +373,9 @@ export default function App() {
     [handleSettingsChange, settings],
   );
 
-  // Open to ALL players — zero admin restriction!
+  // Open to ALL players — permanently saved to IndexedDB AND server .data/entities.json!
   const handleSaveEnemy = useCallback(async (enemy: CustomEnemy) => {
+    unmarkEntityDeletedLocally(enemy.id);
     await saveEnemyToDb(enemy);
     setEnemies((prev) => {
       const idx = prev.findIndex((e) => e.id === enemy.id);
@@ -335,15 +383,18 @@ export default function App() {
       engineRef.current?.updateRoster(next);
       return next;
     });
+    void saveServerEntity(enemy);
   }, []);
 
   const handleDeleteEnemy = useCallback(async (id: string) => {
+    markEntityDeletedLocally(id);
     await deleteEnemyFromDb(id);
     setEnemies((prev) => {
       const next = prev.filter((e) => e.id !== id);
       engineRef.current?.updateRoster(next);
       return next;
     });
+    void deleteServerEntity(id);
   }, []);
 
   const handleToggleEnemy = useCallback(async (enemy: CustomEnemy) => {
@@ -354,6 +405,7 @@ export default function App() {
       engineRef.current?.updateRoster(next);
       return next;
     });
+    void saveServerEntity(updated);
   }, []);
 
   const handlePauseToggle = useCallback((paused: boolean) => {

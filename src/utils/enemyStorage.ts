@@ -8,6 +8,7 @@ const LS_BEST_ESC_PREFIX = 'friends_exe_best_esc_';
 const LS_UNLOCKED_KEY = 'friends_exe_unlocked_levels';
 const LS_CLEARED_KEY = 'friends_exe_cleared_levels';
 const LS_SETTINGS_KEY = 'friends_exe_settings';
+const LS_DELETED_IDS_KEY = 'friends_exe_deleted_entity_ids';
 
 function createPresetPortrait(variant: 'smiler' | 'watcher' | 'bruiser'): string {
   const size = 512;
@@ -266,6 +267,53 @@ export async function saveEnemyToDb(enemy: CustomEnemy): Promise<void> {
   });
 }
 
+export async function loadEnemiesRawFromDb(): Promise<CustomEnemy[]> {
+  try {
+    const db = await openDatabase();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_ENEMIES, 'readonly');
+      const store = tx.objectStore(STORE_ENEMIES);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const list = (req.result as CustomEnemy[]) ?? [];
+        db.close();
+        list.sort((a, b) => a.createdAt - b.createdAt);
+        resolve(list);
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function replaceAllEnemiesInDb(enemies: CustomEnemy[]): Promise<void> {
+  try {
+    const db = await openDatabase();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ENEMIES, 'readwrite');
+      const store = tx.objectStore(STORE_ENEMIES);
+      store.clear();
+      for (const e of enemies) {
+        store.put(e);
+      }
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        reject(tx.error);
+      };
+    });
+  } catch {
+    // ignore IndexedDB failures safely
+  }
+}
+
 export async function deleteEnemyFromDb(id: string): Promise<void> {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
@@ -280,6 +328,114 @@ export async function deleteEnemyFromDb(id: string): Promise<void> {
       reject(tx.error);
     };
   });
+}
+
+export function loadDeletedEntityIds(): Set<string> {
+  try {
+    const raw = localStorage.getItem(LS_DELETED_IDS_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+export function markEntityDeletedLocally(id: string): void {
+  try {
+    const set = loadDeletedEntityIds();
+    set.add(id);
+    localStorage.setItem(LS_DELETED_IDS_KEY, JSON.stringify(Array.from(set)));
+  } catch {
+    // ignore
+  }
+}
+
+export function unmarkEntityDeletedLocally(id: string): void {
+  try {
+    const set = loadDeletedEntityIds();
+    if (set.delete(id)) {
+      localStorage.setItem(LS_DELETED_IDS_KEY, JSON.stringify(Array.from(set)));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+/**
+ * Merges local IndexedDB cards with permanently stored server cards (.data/entities.json).
+ * Never drops local custom cards across game updates; returns cards that need pushing to server.
+ */
+export function mergeEntityRosters(
+  localList: CustomEnemy[],
+  serverList: CustomEnemy[],
+  deletedIds: Set<string>,
+): { merged: CustomEnemy[]; toPushToServer: CustomEnemy[] } {
+  const map = new Map<string, CustomEnemy>();
+  const serverIds = new Set<string>();
+
+  for (const se of serverList) {
+    if (deletedIds.has(se.id)) continue;
+    serverIds.add(se.id);
+    map.set(se.id, se);
+  }
+
+  const toPushToServer: CustomEnemy[] = [];
+  for (const le of localList) {
+    if (deletedIds.has(le.id)) continue;
+    const existing = map.get(le.id);
+    if (!existing) {
+      map.set(le.id, le);
+      if (!le.isPreset) {
+        toPushToServer.push(le);
+      }
+    } else if ((le.updatedAt || 0) > (existing.updatedAt || 0)) {
+      map.set(le.id, le);
+      toPushToServer.push(le);
+    }
+  }
+
+  const merged = Array.from(map.values()).sort((a, b) => a.createdAt - b.createdAt);
+  return { merged, toPushToServer };
+}
+
+export async function fetchServerEntities(): Promise<CustomEnemy[]> {
+  try {
+    const res = await fetch('/api/entities', { cache: 'no-store' });
+    if (!res.ok) return [];
+    const data = (await res.json()) as { entities?: CustomEnemy[] };
+    return Array.isArray(data.entities) ? data.entities : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function saveServerEntity(enemy: CustomEnemy): Promise<CustomEnemy[] | null> {
+  try {
+    const res = await fetch('/api/entities', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ entity: enemy }),
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { entities?: CustomEnemy[] };
+    return Array.isArray(data.entities) ? data.entities : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteServerEntity(id: string): Promise<CustomEnemy[] | null> {
+  try {
+    const res = await fetch(`/api/entities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { entities?: CustomEnemy[] };
+    return Array.isArray(data.entities) ? data.entities : null;
+  } catch {
+    return null;
+  }
 }
 
 export function getBestSurvivalTime(mapId: string): number {

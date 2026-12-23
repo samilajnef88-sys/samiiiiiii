@@ -15,6 +15,7 @@ interface EnemyAudioNode {
   panner: PannerNode;
   lastClipIdx: number;
   clipCooldown: number;
+  spotCooldown: number;
   stepTimer: number;
 }
 
@@ -119,6 +120,75 @@ export class HorrorAudioEngine {
     }
   }
 
+  private ensureEnemyNode(id: string, x: number, y: number, z: number): EnemyAudioNode | null {
+    if (!this.ctx || !this.masterGain) return null;
+    let node = this.enemyNodes.get(id);
+    const now = this.ctx.currentTime;
+
+    if (!node) {
+      const panner = this.ctx.createPanner();
+      panner.panningModel = 'HRTF';
+      panner.distanceModel = 'inverse';
+      panner.refDistance = 3.8;
+      panner.maxDistance = 46;
+      panner.rolloffFactor = 1.4;
+      panner.connect(this.masterGain);
+
+      node = {
+        panner,
+        lastClipIdx: -1,
+        clipCooldown: 1.8 + Math.random() * 2.2,
+        spotCooldown: 0,
+        stepTimer: 0.2 + Math.random() * 0.25,
+      };
+      this.enemyNodes.set(id, node);
+    }
+
+    if (node.panner.positionX) {
+      node.panner.positionX.setTargetAtTime(x, now, 0.04);
+      node.panner.positionY.setTargetAtTime(y, now, 0.04);
+      node.panner.positionZ.setTargetAtTime(z, now, 0.04);
+    }
+    return node;
+  }
+
+  /**
+   * Immediately plays one of the entity's uploaded sound clips in 3D HRTF space
+   * the moment it acquires line-of-sight on the player. Falls back to the
+   * subtle spot sting only if no uploaded clips exist or while decoding.
+   */
+  public playEnemySpotSound(
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    clips?: EnemySoundClip[],
+    pitch = 1.0,
+  ): void {
+    if (!this.ctx || !this.masterGain) return;
+    const node = this.ensureEnemyNode(id, x, y, z);
+    if (!node) return;
+    if (node.spotCooldown > 0) return;
+
+    if (clips && clips.length > 0) {
+      const nextIdx = this.pickRandomClipIndex(clips.length, node.lastClipIdx);
+      node.lastClipIdx = nextIdx;
+      const chosen = clips[nextIdx];
+      const decoded = this.decodedClipCache.get(chosen.id);
+      if (decoded) {
+        this.playSpatialClip(decoded, node.panner, pitch, 1.0);
+        node.spotCooldown = 2.6;
+        node.clipCooldown = Math.max(node.clipCooldown, decoded.duration + 1.8);
+        return;
+      }
+      // Kick off decode so subsequent sightings speak immediately
+      void this.preloadClips(clips);
+    }
+
+    node.spotCooldown = 2.2;
+    this.playSpotSting(pitch);
+  }
+
   public syncEnemySound(
     id: string,
     x: number,
@@ -131,33 +201,10 @@ export class HorrorAudioEngine {
     intervalSec = 4.5,
     enemySpeed = 5.0,
   ): void {
-    if (!this.ctx || !this.masterGain) return;
-    let node = this.enemyNodes.get(id);
-    const now = this.ctx.currentTime;
+    const node = this.ensureEnemyNode(id, x, y, z);
+    if (!node) return;
 
-    if (!node) {
-      const panner = this.ctx.createPanner();
-      panner.panningModel = 'HRTF';
-      panner.distanceModel = 'inverse';
-      panner.refDistance = 3.2;
-      panner.maxDistance = 32;
-      panner.rolloffFactor = 1.55;
-      panner.connect(this.masterGain);
-
-      node = {
-        panner,
-        lastClipIdx: -1,
-        clipCooldown: 1.4 + Math.random() * 2.2,
-        stepTimer: 0.2 + Math.random() * 0.25,
-      };
-      this.enemyNodes.set(id, node);
-    }
-
-    if (node.panner.positionX) {
-      node.panner.positionX.setTargetAtTime(x, now, 0.04);
-      node.panner.positionY.setTargetAtTime(y, now, 0.04);
-      node.panner.positionZ.setTargetAtTime(z, now, 0.04);
-    }
+    node.spotCooldown = Math.max(0, node.spotCooldown - dt);
 
     // 3D positional monster footsteps instead of continuous buzzing oscillators
     if (activeIntensity > 0.08 && enemySpeed > 0.8) {

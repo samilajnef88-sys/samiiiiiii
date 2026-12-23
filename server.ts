@@ -14,6 +14,7 @@ const isProduction = process.env.NODE_ENV === 'production';
 const PLAYER_COLORS = ['#6aa3d5', '#d4a348', '#5fa4ad', '#b876a8', '#7fb069', '#d96b43'];
 const DATA_DIR = path.resolve(__dirname, '.data');
 const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
+const ENTITIES_FILE = path.join(DATA_DIR, 'entities.json');
 
 interface AppearanceData {
   suitColor: string;
@@ -75,6 +76,135 @@ function saveFriendsData(data: PersistedFriendsData): void {
 }
 
 const friendsStore = loadFriendsData();
+
+interface StoredSoundClip {
+  id: string;
+  name: string;
+  dataUrl: string;
+  mimeType: string;
+}
+
+interface StoredEntity {
+  id: string;
+  name: string;
+  imageDataUrl: string;
+  originalImageDataUrl?: string;
+  cropFocusX: number;
+  cropFocusY: number;
+  cropZoom: number;
+  speedMultiplier: number;
+  archetype: 'chaser' | 'stalker' | 'flanker';
+  enabled: boolean;
+  isPreset?: boolean;
+  accentColor: string;
+  soundPitch: number;
+  soundClips: StoredSoundClip[];
+  soundNames: string[];
+  soundIntervalSec: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+function loadEntitiesData(): StoredEntity[] {
+  try {
+    if (fs.existsSync(ENTITIES_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(ENTITIES_FILE, 'utf8'));
+      if (Array.isArray(parsed)) return parsed as StoredEntity[];
+      if (parsed && Array.isArray(parsed.entities)) return parsed.entities as StoredEntity[];
+    }
+  } catch {
+    // ignore corrupt entities file
+  }
+  return [];
+}
+
+function saveEntitiesData(entities: StoredEntity[]): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const tmpFile = `${ENTITIES_FILE}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify({ version: 1, entities }, null, 2), 'utf8');
+    fs.renameSync(tmpFile, ENTITIES_FILE);
+  } catch {
+    // ignore write failures in read-only environments
+  }
+}
+
+let entitiesStore: StoredEntity[] = loadEntitiesData();
+
+function clampNum(val: unknown, fallback: number, min: number, max: number): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, n));
+}
+
+function sanitizeEntity(raw: unknown): StoredEntity | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const id = String(r.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  const name = String(r.name || '').trim().slice(0, 40);
+  const imageDataUrl = typeof r.imageDataUrl === 'string' ? r.imageDataUrl : '';
+  if (!id || !name || !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(imageDataUrl)) {
+    return null;
+  }
+
+  const orig =
+    typeof r.originalImageDataUrl === 'string' &&
+    /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(r.originalImageDataUrl)
+      ? r.originalImageDataUrl
+      : undefined;
+
+  const archetype =
+    r.archetype === 'stalker' || r.archetype === 'flanker' ? r.archetype : 'chaser';
+
+  const accentColor =
+    typeof r.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.accentColor)
+      ? r.accentColor
+      : '#d92632';
+
+  const rawClips = Array.isArray(r.soundClips) ? r.soundClips.slice(0, 10) : [];
+  const soundClips: StoredSoundClip[] = [];
+  for (const c of rawClips) {
+    if (!c || typeof c !== 'object') continue;
+    const cr = c as Record<string, unknown>;
+    const cid = String(cr.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    const cname = String(cr.name || 'clip').trim().slice(0, 80);
+    const cdata = typeof cr.dataUrl === 'string' ? cr.dataUrl : '';
+    const cmime = String(cr.mimeType || 'audio/mpeg').trim().slice(0, 40);
+    if (!cid || !/^data:(audio|video\/webm)/i.test(cdata)) continue;
+    soundClips.push({ id: cid, name: cname, dataUrl: cdata, mimeType: cmime });
+  }
+
+  const now = Date.now();
+  return {
+    id,
+    name,
+    imageDataUrl,
+    ...(orig ? { originalImageDataUrl: orig } : {}),
+    cropFocusX: clampNum(r.cropFocusX, 0.5, 0, 1),
+    cropFocusY: clampNum(r.cropFocusY, 0.5, 0, 1),
+    cropZoom: clampNum(r.cropZoom, 1, 0.5, 4),
+    speedMultiplier: clampNum(r.speedMultiplier, 1, 0.4, 2.0),
+    archetype,
+    enabled: typeof r.enabled === 'boolean' ? r.enabled : true,
+    isPreset: Boolean(r.isPreset),
+    accentColor,
+    soundPitch: clampNum(r.soundPitch, 1, 0.5, 1.8),
+    soundClips,
+    soundNames: soundClips.map((c) => c.name),
+    soundIntervalSec: clampNum(r.soundIntervalSec, 4.5, 1.5, 12),
+    createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : now,
+    updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : now,
+  };
+}
+
+function broadcastAllEntities(): void {
+  const payload = JSON.stringify({ type: 'entities:updated', entities: entitiesStore });
+  for (const s of onlineSessions.values()) {
+    if (s.ws.readyState === WebSocket.OPEN) {
+      s.ws.send(payload);
+    }
+  }
+}
 
 function sanitizeAppearance(raw: unknown): AppearanceData {
   if (!raw || typeof raw !== 'object') return { ...DEFAULT_APPEARANCE };
@@ -354,10 +484,55 @@ function removeFromCurrentRoom(session: OnlineSession) {
 
 async function startServer() {
   const app = express();
-  app.use(express.json());
+  app.use(express.json({ limit: '35mb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, activeRooms: rooms.size, onlineCount: onlineSessions.size });
+    res.json({
+      ok: true,
+      activeRooms: rooms.size,
+      onlineCount: onlineSessions.size,
+      savedEntities: entitiesStore.length,
+    });
+  });
+
+  app.get('/api/entities', (_req, res) => {
+    res.json({ entities: entitiesStore });
+  });
+
+  app.post('/api/entities', (req, res) => {
+    const entity = sanitizeEntity(req.body?.entity ?? req.body);
+    if (!entity) {
+      res.status(400).json({ error: 'Invalid entity payload.' });
+      return;
+    }
+    const idx = entitiesStore.findIndex((e) => e.id === entity.id);
+    if (idx >= 0) {
+      // Preserve newer updatedAt if client sent an older copy during merge
+      if (entity.updatedAt >= entitiesStore[idx].updatedAt) {
+        entitiesStore[idx] = entity;
+      }
+    } else {
+      entitiesStore.push(entity);
+    }
+    entitiesStore.sort((a, b) => a.createdAt - b.createdAt);
+    saveEntitiesData(entitiesStore);
+    broadcastAllEntities();
+    res.json({ ok: true, entity, entities: entitiesStore });
+  });
+
+  app.delete('/api/entities/:id', (req, res) => {
+    const cleanId = String(req.params.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    if (!cleanId) {
+      res.status(400).json({ error: 'Invalid entity id.' });
+      return;
+    }
+    const before = entitiesStore.length;
+    entitiesStore = entitiesStore.filter((e) => e.id !== cleanId);
+    if (entitiesStore.length !== before) {
+      saveEntitiesData(entitiesStore);
+      broadcastAllEntities();
+    }
+    res.json({ ok: true, entities: entitiesStore });
   });
 
   const server = http.createServer(app);
@@ -372,6 +547,9 @@ async function startServer() {
       currentRoomCode: null,
     };
     onlineSessions.set(clientId, session);
+    if (entitiesStore.length > 0 && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'entities:updated', entities: entitiesStore }));
+    }
 
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;

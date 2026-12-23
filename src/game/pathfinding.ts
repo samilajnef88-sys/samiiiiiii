@@ -21,7 +21,7 @@ export function findGridPath(
   grid: MapGridDefinition,
   start: GridCoord,
   goal: GridCoord,
-  maxIterations = 600,
+  maxIterations = 1500,
 ): GridCoord[] {
   if (start.col === goal.col && start.row === goal.row) return [];
   if (isSolidCell(grid, goal.col, goal.row)) {
@@ -112,7 +112,7 @@ export function hasLineOfSight(
   if (dist > maxDistance) return false;
   if (dist < 0.05) return true;
 
-  const step = Math.min(0.6, grid.meta.tileSize * 0.2);
+  const step = Math.min(0.32, grid.meta.tileSize * 0.12);
   const steps = Math.ceil(dist / step);
   for (let i = 1; i < steps; i++) {
     const t = i / steps;
@@ -186,7 +186,7 @@ export function verifyMapConnectivity(grid: MapGridDefinition): boolean {
   if (isSolidCell(grid, start.col, start.row)) return false;
   for (const spawn of grid.enemySpawns) {
     if (isSolidCell(grid, spawn.col, spawn.row)) return false;
-    const path = findGridPath(grid, spawn, start, 1200);
+    const path = findGridPath(grid, spawn, start, 3000);
     if (path.length === 0 && (spawn.col !== start.col || spawn.row !== start.row)) {
       return false;
     }

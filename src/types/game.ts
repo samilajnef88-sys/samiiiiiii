@@ -150,7 +150,7 @@ export const DIFFICULTY_CONFIGS: Record<DifficultyLevel, DifficultyConfig> = {
     subtitle: 'Slow stalkers, generous stamina, wider warning radius',
     baseEnemySpeed: 4.1,
     maxChaseAccel: 1.25,
-    detectionRange: 18,
+    detectionRange: 24,
     initialEnemies: 1,
     maxEnemies: 4,
     spawnIntervalSec: 34,
@@ -161,7 +161,7 @@ export const DIFFICULTY_CONFIGS: Record<DifficultyLevel, DifficultyConfig> = {
     subtitle: 'Relentless pursuit, faster acceleration, balanced fog',
     baseEnemySpeed: 5.5,
     maxChaseAccel: 1.48,
-    detectionRange: 24,
+    detectionRange: 32,
     initialEnemies: 2,
     maxEnemies: 6,
     spawnIntervalSec: 24,
@@ -172,7 +172,7 @@ export const DIFFICULTY_CONFIGS: Record<DifficultyLevel, DifficultyConfig> = {
     subtitle: 'Aggressive flankers, brutal acceleration, suffocating dark',
     baseEnemySpeed: 6.9,
     maxChaseAccel: 1.68,
-    detectionRange: 32,
+    detectionRange: 40,
     initialEnemies: 3,
     maxEnemies: 8,
     spawnIntervalSec: 16,
@@ -335,7 +335,8 @@ export interface ServerToClientMessage {
     | 'player:caught'
     | 'game:started'
     | 'friends:state'
-    | 'friend:invite';
+    | 'friend:invite'
+    | 'entities:updated';
   clientId?: string;
   room?: MultiplayerRoomState;
   playerId?: string;
@@ -351,6 +352,7 @@ export interface ServerToClientMessage {
   outgoingRequests?: FriendRequestEntry[];
   onlinePlayers?: FriendEntry[];
   invite?: RoomInviteNotice;
+  entities?: CustomEnemy[];
 }
 
 export interface ClientToServerMessage {

@@ -1,5 +1,6 @@
 import type {
   ClientToServerMessage,
+  CustomEnemy,
   DifficultyLevel,
   EnemyArchetype,
   FriendEntry,
@@ -24,6 +25,7 @@ export interface MultiplayerClientHandlers {
   onGameStarted: (room: MultiplayerRoomState) => void;
   onFriendsUpdate?: (state: FriendsStatePayload) => void;
   onRoomInvite?: (invite: RoomInviteNotice) => void;
+  onEntitiesUpdate?: (entities: CustomEnemy[]) => void;
   onError: (msg: string) => void;
 }
 
@@ -148,6 +150,11 @@ export class MultiplayerRoomClient {
       case 'friend:invite':
         if (msg.invite) {
           this.handlers.onRoomInvite?.(msg.invite);
+        }
+        break;
+      case 'entities:updated':
+        if (Array.isArray(msg.entities)) {
+          this.handlers.onEntitiesUpdate?.(msg.entities);
         }
         break;
       case 'room:error':

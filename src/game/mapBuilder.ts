@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { isWallCell, tileToWorld, type MapGridDefinition } from './maps';
+import { getPropRotationY, isWallCell, tileToWorld, type MapGridDefinition } from './maps';
 import type { MapMaterialSet } from './textures';
 import type { GraphicsQuality } from '../types/game';
 
@@ -146,7 +146,7 @@ function buildCompositeProp(
         g.add(handle);
       }
     }
-    g.rotation.y = rnd > 0.5 ? Math.PI / 2 : 0;
+    g.rotation.y = getPropRotationY(mapId, seed);
   } else if (mapId === 'supermarket') {
     const w = tileSize * 0.68;
     const h = 2.65;
@@ -221,7 +221,7 @@ function buildCompositeProp(
     const ivPole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.9, 8), mats.metal);
     ivPole.position.set(w * 0.44, 0.95, -d * 0.36);
     g.add(ivPole);
-    g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
+    g.rotation.y = getPropRotationY(mapId, seed);
   } else if (mapId === 'arcade') {
     // Glowing 90s upright arcade cabinet cluster
     const cabW = 0.85;
@@ -245,7 +245,7 @@ function buildCompositeProp(
       deck.position.set(side, 0.95, cabD * 0.58);
       g.add(deck);
     }
-    g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
+    g.rotation.y = getPropRotationY(mapId, seed);
   } else if (mapId === 'subway') {
     // Steel I-beam station column with yellow hazard base & transit stripe
     const h = 4.4;
@@ -288,7 +288,7 @@ function buildCompositeProp(
         g.add(books);
       }
     }
-    g.rotation.y = rnd > 0.5 ? Math.PI / 2 : 0;
+    g.rotation.y = getPropRotationY(mapId, seed);
   } else if (mapId === 'bunker') {
     // Industrial server rack cabinet with glowing cyan diagnostic bars
     const w = 1.05;
@@ -306,7 +306,7 @@ function buildCompositeProp(
       led.position.set(0, 0.65 + r * 0.42, d * 0.51);
       g.add(led);
     }
-    g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
+    g.rotation.y = getPropRotationY(mapId, seed);
   } else {
     const h = 5.0;
     const w = tileSize * 0.62;
@@ -377,8 +377,8 @@ export function buildMapScene(
 
   const dummy = new THREE.Object3D();
   const wallGeo = new THREE.BoxGeometry(ts, ch, ts);
-  const baseGeo = new THREE.BoxGeometry(ts + 0.14, 0.22, ts + 0.14);
-  const crownGeo = new THREE.BoxGeometry(ts + 0.14, 0.24, ts + 0.14);
+  const baseGeo = new THREE.BoxGeometry(ts + 0.08, 0.22, ts + 0.08);
+  const crownGeo = new THREE.BoxGeometry(ts + 0.08, 0.24, ts + 0.08);
   geometries.push(wallGeo, baseGeo, crownGeo);
 
   const wallInst = new THREE.InstancedMesh(wallGeo, mats.wall, wallCoords.length);
@@ -420,10 +420,10 @@ export function buildMapScene(
   // Quality-scaled ceiling light budget
   const maxActiveLights =
     graphicsQuality === 'low'
-      ? isSoftwareGl ? 2 : 2
+      ? isSoftwareGl ? 2 : 3
       : graphicsQuality === 'high'
-        ? isSoftwareGl ? 4 : 6
-        : isSoftwareGl ? 3 : 4;
+        ? isSoftwareGl ? 4 : 8
+        : isSoftwareGl ? 3 : 5;
 
   const housingGeo = new THREE.BoxGeometry(1.75, 0.12, 0.44);
   const tubeGeo = new THREE.BoxGeometry(1.55, 0.05, 0.18);

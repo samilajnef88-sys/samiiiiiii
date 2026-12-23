@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAP_ORDER, parseMapGrid, getSolidColliders, isSolidCell, tileToWorld } from './maps';
+import {
+  MAP_ORDER,
+  getPropHalfExtents,
+  getSolidColliders,
+  isSolidCell,
+  parseMapGrid,
+  tileToWorld,
+} from './maps';
 import { findGridPath, hasLineOfSight, resolveCircleCollisions, verifyMapConnectivity } from './pathfinding';
 import {
   PLAYER_CONSTANTS,
@@ -13,19 +20,26 @@ import {
   type EnemyAIState,
   type PlayerKinematics,
 } from './rules';
-import { DIFFICULTY_CONFIGS } from '../types/game';
+import { DIFFICULTY_CONFIGS, type CustomEnemy } from '../types/game';
+import { mergeEntityRosters } from '../utils/enemyStorage';
 
-test('all twelve maps parse cleanly, have open player spawns, reachable keys, breakers, tapes, escape doors, and enemy spawns', () => {
+test('all twelve expanded maps parse cleanly with uniform rows, larger arenas, reachable objectives, and enemy spawns', () => {
   assert.equal(MAP_ORDER.length, 12, 'expected 12 levels including Backrooms, Dreamcore, Arcade, Subway, Library, and Bunker');
   for (const mapId of MAP_ORDER) {
     const grid = parseMapGrid(mapId);
-    assert.ok(grid.width >= 18 && grid.height >= 16, `${mapId} dimensions valid`);
+    assert.ok(grid.width >= 24 && grid.height >= 22, `${mapId} should be expanded (${grid.width}x${grid.height})`);
+    const worldW = grid.width * grid.meta.tileSize;
+    const worldH = grid.height * grid.meta.tileSize;
+    assert.ok(worldW >= 120 && worldH >= 110, `${mapId} physical footprint should exceed 120x110m (got ${worldW.toFixed(1)}x${worldH.toFixed(1)})`);
+    for (let r = 0; r < grid.rows.length; r++) {
+      assert.equal(grid.rows[r].length, grid.width, `${mapId} row ${r} must match grid width`);
+    }
     assert.equal(
       isSolidCell(grid, grid.spawnTile.col, grid.spawnTile.row),
       false,
       `${mapId} player spawn must be open`,
     );
-    assert.ok(grid.enemySpawns.length >= 4, `${mapId} has at least 4 enemy spawns`);
+    assert.ok(grid.enemySpawns.length >= 6, `${mapId} has at least 6 enemy spawns after expansion`);
     assert.ok(grid.keyTiles.length >= 3, `${mapId} has at least 3 collectible keys`);
     assert.ok(grid.breakerTiles.length >= 2, `${mapId} has at least 2 power breakers`);
     assert.ok(grid.tapeTile !== null, `${mapId} has a bonus signal tape`);
@@ -36,19 +50,19 @@ test('all twelve maps parse cleanly, have open player spawns, reachable keys, br
     );
     for (const kt of grid.keyTiles) {
       assert.equal(isSolidCell(grid, kt.col, kt.row), false, `${mapId} key tile must be open`);
-      const kPath = findGridPath(grid, grid.spawnTile, kt);
+      const kPath = findGridPath(grid, grid.spawnTile, kt, 3000);
       assert.ok(kPath.length > 0, `${mapId} key (${kt.col},${kt.row}) must be reachable`);
     }
     for (const bt of grid.breakerTiles) {
       assert.equal(isSolidCell(grid, bt.col, bt.row), false, `${mapId} breaker tile must be open`);
-      const bPath = findGridPath(grid, grid.spawnTile, bt);
+      const bPath = findGridPath(grid, grid.spawnTile, bt, 3000);
       assert.ok(bPath.length > 0, `${mapId} breaker (${bt.col},${bt.row}) must be reachable`);
     }
     if (grid.tapeTile) {
       assert.equal(isSolidCell(grid, grid.tapeTile.col, grid.tapeTile.row), false, `${mapId} tape tile must be open`);
-      assert.ok(findGridPath(grid, grid.spawnTile, grid.tapeTile).length > 0, `${mapId} tape must be reachable`);
+      assert.ok(findGridPath(grid, grid.spawnTile, grid.tapeTile, 3000).length > 0, `${mapId} tape must be reachable`);
     }
-    const dPath = findGridPath(grid, grid.spawnTile, grid.doorTile);
+    const dPath = findGridPath(grid, grid.spawnTile, grid.doorTile, 3000);
     assert.ok(dPath.length > 0, `${mapId} escape door must be reachable`);
     assert.equal(
       verifyMapConnectivity(grid),
@@ -58,11 +72,36 @@ test('all twelve maps parse cleanly, have open player spawns, reachable keys, br
   }
 });
 
+test('prop hitboxes accurately match rotated 3D mesh extents and breaker consoles', () => {
+  const bunkerGrid = parseMapGrid('bunker');
+  const colliders = getSolidColliders(bunkerGrid);
+  const firstProp = bunkerGrid.propTiles[0];
+  const propWorld = tileToWorld(bunkerGrid, firstProp.col, firstProp.row);
+  const expected = getPropHalfExtents('bunker', bunkerGrid.meta.tileSize, 17);
+  const match = colliders.find(
+    (b) => Math.abs((b.minX + b.maxX) / 2 - propWorld.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - propWorld.z) < 0.01,
+  );
+  assert.ok(match, 'expected collider centered on first bunker server rack');
+  assert.ok(Math.abs((match!.maxX - match!.minX) / 2 - expected.hx) < 0.01, 'bunker rack width matches exact plinth');
+  assert.ok(Math.abs((match!.maxZ - match!.minZ) / 2 - expected.hz) < 0.01, 'bunker rack depth matches exact plinth');
+
+  // Verify fixed-size bunker server rack is NOT bloated to tileSize * 0.36
+  assert.ok(expected.hx < 0.7 && expected.hz < 0.7, 'bunker rack hitbox must stay tight to visible cabinet');
+
+  // Verify breaker console has physical collider
+  const firstBreaker = bunkerGrid.breakerTiles[0];
+  const brkWorld = tileToWorld(bunkerGrid, firstBreaker.col, firstBreaker.row);
+  const brkBox = colliders.find(
+    (b) => Math.abs((b.minX + b.maxX) / 2 - brkWorld.x) < 0.01 && Math.abs((b.minZ + b.maxZ) / 2 - brkWorld.z) < 0.01,
+  );
+  assert.ok(brkBox, 'breaker console should have solid hitbox');
+});
+
 test('A* pathfinding routes around solid obstacles without clipping walls', () => {
   const grid = parseMapGrid('school');
   const start = grid.enemySpawns[0];
   const goal = grid.spawnTile;
-  const path = findGridPath(grid, start, goal);
+  const path = findGridPath(grid, start, goal, 3000);
   assert.ok(path.length > 0, 'path must be non-empty');
   for (const step of path) {
     assert.equal(isSolidCell(grid, step.col, step.row), false, 'waypoint must never enter solid cell');
@@ -75,7 +114,6 @@ test('A* pathfinding routes around solid obstacles without clipping walls', () =
 test('circle-vs-AABB collision smoothly pushes player out of walls without tunneling', () => {
   const grid = parseMapGrid('school');
   const colliders = getSolidColliders(grid);
-  // Pick a wall cell center and verify collision resolves outside it
   const wallPos = tileToWorld(grid, 0, 0);
   const res = resolveCircleCollisions(wallPos.x, wallPos.z, PLAYER_CONSTANTS.radius, colliders);
   assert.equal(res.collided, true);
@@ -99,7 +137,6 @@ test('player kinematics support sprint stamina drain, exhaustion recovery, and j
     jumpBufferTimer: 0,
   };
 
-  // Trigger jump
   const jumpRes = stepPlayerKinematics(
     player,
     { forward: 1, right: 0, sprint: true, jumpJustPressed: true, jumpHeld: true },
@@ -110,7 +147,6 @@ test('player kinematics support sprint stamina drain, exhaustion recovery, and j
   assert.ok(player.vy > 5);
   assert.ok(player.stamina < 1, 'sprinting drains stamina');
 
-  // Step until landing
   let landed = false;
   for (let i = 0; i < 90; i++) {
     const r = stepPlayerKinematics(
@@ -127,7 +163,7 @@ test('player kinematics support sprint stamina drain, exhaustion recovery, and j
   assert.equal(player.y, 0);
 });
 
-test('enemy AI accelerates when approaching, distinguishes archetypes, and catches player at lethal distance', () => {
+test('enemy AI accelerates, triggers spot voice line on alert sightline reacquisition, and uses tight catch hitbox', () => {
   const grid = parseMapGrid('supermarket');
   const diff = DIFFICULTY_CONFIGS.normal;
   const enemy: EnemyAIState = {
@@ -149,21 +185,71 @@ test('enemy AI accelerates when approaching, distinguishes archetypes, and catch
     bobPhase: 0,
     windupTimer: 0,
     closeCallCooldown: 0,
+    spotCooldown: 0,
   };
 
   const farSpeed = computeEnemyTargetSpeed(enemy, diff, 30, 22, false);
   const nearSpeed = computeEnemyTargetSpeed(enemy, diff, 30, 4, false);
   assert.ok(nearSpeed > farSpeed, 'chaser must accelerate when closing distance');
 
-  // Stalker creeps slower when watched at medium range
   const stalker: EnemyAIState = { ...enemy, archetype: 'stalker' };
   const watchedSpeed = computeEnemyTargetSpeed(stalker, diff, 30, 14, true);
   const unwatchedSpeed = computeEnemyTargetSpeed(stalker, diff, 30, 14, false);
   assert.ok(watchedSpeed < unwatchedSpeed, 'stalker must slow down when player looks directly at it');
 
-  // Verify lethal catch detection
-  const catchRes = stepEnemyAI(enemy, 0, 10.8, 0, 0, 0, grid, diff, 20, 0.016);
-  assert.equal(catchRes.caught, true);
+  // Verify alert enemy reacquiring sightline triggers spot voice sound with cooldown
+  const spawn = tileToWorld(grid, grid.spawnTile.col, grid.spawnTile.row);
+  const spottingEnemy: EnemyAIState = {
+    ...enemy,
+    mode: 'alert',
+    seesPlayer: false,
+    spotCooldown: 0,
+    x: spawn.x,
+    z: spawn.z + 5.0,
+  };
+  const spotRes = stepEnemyAI(spottingEnemy, spawn.x, spawn.z, 0, 0, 0, grid, diff, 20, 0.016);
+  assert.equal(spotRes.triggeredSpotTelegraph, true, 'fresh sighting from alert mode should trigger uploaded spot sound');
+  assert.ok((spottingEnemy.spotCooldown ?? 0) > 1.5, 'spotCooldown should prevent spam');
+
+  // Verify tight catch hitbox (1.20 misses, 0.95 catches)
+  const missEnemy: EnemyAIState = { ...enemy, x: spawn.x, z: spawn.z + 1.2 };
+  const missRes = stepEnemyAI(missEnemy, spawn.x, spawn.z, 0, 0, 0, grid, diff, 20, 0.016);
+  assert.equal(missRes.caught, false, 'tight hitbox should not catch at 1.2m');
+
+  const catchEnemy: EnemyAIState = { ...enemy, x: spawn.x, z: spawn.z + 0.95 };
+  const catchRes = stepEnemyAI(catchEnemy, spawn.x, spawn.z, 0, 0, 0, grid, diff, 20, 0.016);
+  assert.equal(catchRes.caught, true, 'tight hitbox must catch at 0.95m');
+});
+
+test('mergeEntityRosters preserves custom player cards across updates and queues unsynced cards for permanent save', () => {
+  const mk = (id: string, name: string, updatedAt: number, isPreset = false): CustomEnemy => ({
+    id,
+    name,
+    imageDataUrl: 'data:image/png;base64,AA==',
+    cropFocusX: 0.5,
+    cropFocusY: 0.5,
+    cropZoom: 1,
+    speedMultiplier: 1,
+    archetype: 'chaser',
+    enabled: true,
+    isPreset,
+    accentColor: '#d92632',
+    soundPitch: 1,
+    soundClips: [],
+    soundNames: [],
+    soundIntervalSec: 4.5,
+    createdAt: 1000,
+    updatedAt,
+  });
+
+  const local = [mk('preset-smiler', 'Smiler', 100, true), mk('custom-bob', 'Bob', 500, false)];
+  const server = [mk('custom-alex', 'Alex', 300, false)];
+  const { merged, toPushToServer } = mergeEntityRosters(local, server, new Set());
+  assert.equal(merged.length, 3, 'all cards from both local and server must be preserved');
+  assert.ok(merged.some((e) => e.id === 'custom-bob'), 'local custom card survives update');
+  assert.ok(merged.some((e) => e.id === 'custom-alex'), 'server card loads for all players');
+  assert.equal(toPushToServer.length, 1);
+  assert.equal(toPushToServer[0].id, 'custom-bob', 'unsynced local custom card is pushed to server file');
 });
 
 test('line of sight detects unobstructed corridors and respects walls', () => {
@@ -175,9 +261,9 @@ test('line of sight detects unobstructed corridors and respects walls', () => {
 });
 
 test('danger level, difficulty ramp, and survival clock formatting behave predictably', () => {
-  assert.equal(computeDangerLevel(30), 0);
+  assert.equal(computeDangerLevel(32), 0);
   assert.equal(computeDangerLevel(1.5), 1);
-  assert.ok(computeDangerLevel(10) > 0.4 && computeDangerLevel(10) < 0.7);
+  assert.ok(computeDangerLevel(10) > 0.5 && computeDangerLevel(10) < 0.8);
   assert.ok(computeDifficultyRamp(5) < computeDifficultyRamp(120));
   assert.equal(formatSurvivalTime(65.4), '01:05.4');
 });

@@ -167,6 +167,7 @@ export interface EnemyAIState {
   bobPhase: number;
   windupTimer: number; // brief screech/telegraph when spotting player
   closeCallCooldown: number;
+  spotCooldown?: number; // prevents spammy voice triggers when LoS flickers around corners
 }
 
 export interface EnemyStepResult {
@@ -207,7 +208,7 @@ export function computeEnemyTargetSpeed(
   }
 
   // Approach acceleration increases tension as enemy gets closer
-  const proximityFactor = Math.max(0, Math.min(1, 1 - distanceToPlayer / 24));
+  const proximityFactor = Math.max(0, Math.min(1, 1 - distanceToPlayer / 30));
   const accelBoost = 1 + (diff.maxChaseAccel - 1) * (0.45 * enemy.alertBoost + 0.55 * proximityFactor);
 
   if (enemy.archetype === 'stalker') {
@@ -248,8 +249,9 @@ export function stepEnemyAI(
 
   enemy.lastDistToPlayer = dist;
   enemy.closeCallCooldown = Math.max(0, enemy.closeCallCooldown - dt);
+  enemy.spotCooldown = Math.max(0, (enemy.spotCooldown ?? 0) - dt);
 
-  const catchRadius = 1.28;
+  const catchRadius = 1.02;
   if (dist <= catchRadius) {
     return { caught: true, distance: dist, triggeredSpotTelegraph: false, triggeredCloseCall: false };
   }
@@ -265,9 +267,12 @@ export function stepEnemyAI(
   let triggeredSpotTelegraph = false;
 
   if (canSee) {
-    if (!enemy.seesPlayer && enemy.mode === 'patrol') {
+    if (!enemy.seesPlayer && (enemy.spotCooldown ?? 0) <= 0) {
       triggeredSpotTelegraph = true;
-      enemy.windupTimer = 0.28;
+      enemy.spotCooldown = 2.6;
+      if (enemy.mode === 'patrol') {
+        enemy.windupTimer = 0.28;
+      }
     }
     enemy.seesPlayer = true;
     enemy.mode = enemy.archetype === 'stalker' && playerLookingAtEnemy ? 'stalk' : 'chase';
@@ -375,8 +380,8 @@ export function formatSurvivalTime(seconds: number): string {
  */
 export function computeDangerLevel(nearestDistance: number): number {
   if (!Number.isFinite(nearestDistance)) return 0;
-  const start = 20;
-  const lethal = 2.0;
+  const start = 26;
+  const lethal = 1.8;
   const norm = 1 - (nearestDistance - lethal) / (start - lethal);
   return Math.max(0, Math.min(1, norm));
 }
