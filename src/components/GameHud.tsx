@@ -1,4 +1,4 @@
-import { Volume2, VolumeX, Pause, RotateCcw, KeyRound, DoorOpen } from 'lucide-react';
+import { Volume2, VolumeX, Pause, RotateCcw, KeyRound, DoorOpen, Zap, Film } from 'lucide-react';
 import type { GameMode, HudSnapshot, MapId } from '../types/game';
 import { MAP_THEMES } from '../game/maps';
 import { formatSurvivalTime } from '../game/rules';
@@ -105,27 +105,50 @@ export function GameHud({
         </div>
 
         {showEscapeObjective && (
-          <div
-            data-testid="escape-objective"
-            className={`w-fit flex items-center gap-2 px-2.5 py-1 border text-xs font-medium tracking-wide ${
-              hud.doorUnlocked
-                ? 'bg-[#0e291b]/92 border-[#26d975]/70 text-[#7dffb3]'
-                : 'bg-[#0d1014]/88 border-[#f5c542]/50 text-[#ffe184]'
-            }`}
-          >
+          <div data-testid="escape-objective" className="flex flex-wrap items-center gap-1.5">
             {hud.doorUnlocked ? (
-              <>
+              <div className="flex items-center gap-2 px-2.5 py-1 border text-xs font-semibold tracking-wide bg-[#0e291b]/92 border-[#26d975]/70 text-[#7dffb3]">
                 <DoorOpen className="w-3.5 h-3.5" />
                 <span>Escape Door Open — Reach the Exit!</span>
-              </>
+              </div>
             ) : (
               <>
-                <KeyRound className="w-3.5 h-3.5" />
-                <span className="tabular-nums">
-                  {hud.keysCollected}/{hud.keysRequired} {mapMeta.keyItemName}
-                </span>
+                <div
+                  className={`flex items-center gap-1.5 px-2.5 py-1 border text-xs font-medium tracking-wide ${
+                    hud.keysCollected >= hud.keysRequired
+                      ? 'bg-[#0e291b]/88 border-[#26d975]/55 text-[#7dffb3]'
+                      : 'bg-[#0d1014]/88 border-[#f5c542]/50 text-[#ffe184]'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">
+                    {hud.keysCollected}/{hud.keysRequired} {mapMeta.keyItemName}
+                  </span>
+                </div>
+                <div
+                  className={`flex items-center gap-1.5 px-2.5 py-1 border text-xs font-medium tracking-wide ${
+                    hud.breakersFlipped >= hud.breakersRequired
+                      ? 'bg-[#0e291b]/88 border-[#26d975]/55 text-[#7dffb3]'
+                      : 'bg-[#0d1014]/88 border-[#00e5ff]/50 text-[#86f2ff]'
+                  }`}
+                >
+                  <Zap className="w-3.5 h-3.5" />
+                  <span className="tabular-nums">
+                    {hud.breakersFlipped}/{hud.breakersRequired} Breakers
+                  </span>
+                </div>
               </>
             )}
+            <div
+              className={`flex items-center gap-1.5 px-2.5 py-1 border text-xs font-medium tracking-wide ${
+                hud.tapeCollected
+                  ? 'bg-[#2a1230]/90 border-[#e879f9]/70 text-[#f5b6ff]'
+                  : 'bg-[#0d1014]/82 border-[#e879f9]/35 text-[#e8b4f2]'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5" />
+              <span className="tabular-nums">Tape {hud.tapeCollected ? '1/1' : '0/1'}</span>
+            </div>
           </div>
         )}
       </div>
@@ -252,6 +275,39 @@ export function GameHud({
             );
           })}
 
+          {/* Cyan breaker switch triangle blips */}
+          {hud.breakerBlips.map((blip, idx) => {
+            const r = blip.distNorm * 42;
+            const bx = Math.sin(blip.angleRad) * r;
+            const by = -Math.cos(blip.angleRad) * r;
+            return (
+              <polygon
+                key={`b-${idx}`}
+                points={`${bx},${by - 5} ${bx + 4.5},${by + 3.5} ${bx - 4.5},${by + 3.5}`}
+                fill="#00e5ff"
+                stroke="#0b0d11"
+                strokeWidth="0.7"
+              />
+            );
+          })}
+
+          {/* Bonus Signal Tape violet dot */}
+          {hud.tapeBlip && (() => {
+            const r = hud.tapeBlip.distNorm * 42;
+            const bx = Math.sin(hud.tapeBlip.angleRad) * r;
+            const by = -Math.cos(hud.tapeBlip.angleRad) * r;
+            return (
+              <circle
+                cx={bx}
+                cy={by}
+                r="3.8"
+                fill="#e879f9"
+                stroke="#0b0d11"
+                strokeWidth="0.8"
+              />
+            );
+          })()}
+
           {/* Escape Door square marker */}
           {hud.doorBlip && (() => {
             const r = hud.doorBlip.distNorm * 43;
@@ -305,15 +361,17 @@ export function GameHud({
             );
           })}
         </svg>
-        <div className="flex items-center gap-2 px-2 py-1 bg-[#0b0d11]/82 border border-[#e8e6e1]/14 text-[11px] font-mono tabular-nums text-[#d6d9df]">
+        <div className="flex items-center gap-2 px-2 py-1 bg-[#0b0d11]/82 border border-[#e8e6e1]/14 text-[10px] font-mono tabular-nums text-[#d6d9df]">
           {showEscapeObjective && (
             <>
               <span className="text-[#f5c542]">◆ Key</span>
+              <span className="text-[#00e5ff]">▲ Power</span>
+              <span className="text-[#e879f9]">● Tape</span>
               <span className={hud.doorUnlocked ? 'text-[#26d975]' : 'text-[#ff6b6b]'}>■ Exit</span>
-              <span aria-hidden="true">·</span>
             </>
           )}
-          <span>Next spawn {hud.nextWaveIn}s</span>
+          <span aria-hidden="true">·</span>
+          <span>{hud.nextWaveIn}s</span>
         </div>
       </div>
     </div>

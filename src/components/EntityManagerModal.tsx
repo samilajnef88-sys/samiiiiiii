@@ -6,21 +6,15 @@ import {
   Edit3,
   Check,
   Plus,
-  ShieldAlert,
   Volume2,
   Square,
   Music,
-  LogIn,
 } from 'lucide-react';
 import type { CustomEnemy, EnemyArchetype, EnemySoundClip } from '../types/game';
 import { cropImageToSquareDataUrl, isSupportedImageFile, readFileAsDataUrl } from '../utils/imageCrop';
-import { ADMIN_EMAIL } from '../firebase/client';
 
 interface EntityManagerModalProps {
   enemies: CustomEnemy[];
-  isAdmin: boolean;
-  userEmail: string | null;
-  onRequestSignIn: () => void;
   onSaveEnemy: (enemy: CustomEnemy) => Promise<void>;
   onDeleteEnemy: (id: string) => Promise<void>;
   onToggleEnemy: (enemy: CustomEnemy) => Promise<void>;
@@ -45,9 +39,6 @@ function isSupportedAudioFile(file: File): boolean {
 
 export function EntityManagerModal({
   enemies,
-  isAdmin,
-  userEmail,
-  onRequestSignIn,
   onSaveEnemy,
   onDeleteEnemy,
   onToggleEnemy,
@@ -230,7 +221,6 @@ export function EntityManagerModal({
   };
 
   const handleEdit = (enemy: CustomEnemy) => {
-    if (!isAdmin) return;
     stopAudioPreview();
     setEditingId(enemy.id);
     setName(enemy.name);
@@ -249,10 +239,6 @@ export function EntityManagerModal({
   };
 
   const handleSubmit = async () => {
-    if (!isAdmin) {
-      setError('Only the admin can upload or edit monsters.');
-      return;
-    }
     const trimmed = name.trim();
     if (!trimmed) {
       setError('Enter a name for this entity.');
@@ -311,16 +297,12 @@ export function EntityManagerModal({
               <h2 className="font-display text-2xl font-semibold tracking-wide text-[#e8e6e1]">
                 Entity Roster
               </h2>
-              {isAdmin && (
-                <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider bg-[#d92632]/20 border border-[#d92632]/50 text-[#ff8b92]">
-                  Admin Editor
-                </span>
-              )}
+              <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider bg-[#26d975]/16 border border-[#26d975]/45 text-[#7dffb3]">
+                Open to All
+              </span>
             </div>
             <p className="text-xs text-[#9096a0] mt-0.5">
-              {isAdmin
-                ? 'Upload monster photos and multiple random chase voice clips. Media stays stored locally in IndexedDB.'
-                : 'Toggle checkmarks to choose which monsters hunt you in Custom Hunt mode.'}
+              Anyone can upload friend photos and multiple random chase voice clips. Media is stored locally in IndexedDB.
             </p>
           </div>
           <button
@@ -335,36 +317,8 @@ export function EntityManagerModal({
 
         {/* Body */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto horror-scroll">
-          {/* Left: Admin Creator OR Non-Admin Lock Banner */}
+          {/* Left: Open Creator */}
           <div className="lg:col-span-5 p-6 border-b lg:border-b-0 lg:border-r border-[#e8e6e1]/12 flex flex-col gap-4">
-            {!isAdmin ? (
-              <div
-                data-testid="admin-lock-banner"
-                className="flex flex-col items-center justify-center text-center gap-3.5 py-10 px-5 border border-dashed border-[#e8e6e1]/18 bg-[#0b0d11]"
-              >
-                <div className="w-12 h-12 flex items-center justify-center bg-[#d92632]/15 border border-[#d92632]/40 text-[#ff6b72]">
-                  <ShieldAlert className="w-6 h-6" />
-                </div>
-                <div className="flex flex-col gap-1">
-                  <h3 className="text-sm font-semibold text-[#e8e6e1]">Admin Only Upload</h3>
-                  <p className="text-xs text-[#9096a0] leading-relaxed max-w-xs">
-                    Only the game administrator (<span className="text-[#d6d4cf]">{ADMIN_EMAIL}</span>) can upload, edit, or delete monster portraits and chase sound clips.
-                  </p>
-                </div>
-                {userEmail ? (
-                  <p className="text-[11px] font-mono text-[#7d8490]">Signed in as {userEmail}</p>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={onRequestSignIn}
-                    className="mt-1 flex items-center gap-2 px-4 py-2 bg-[#1a202c] border border-[#e8e6e1]/24 hover:border-[#e8e6e1]/55 text-xs font-medium text-[#e8e6e1] cursor-pointer"
-                  >
-                    <LogIn className="w-3.5 h-3.5" />
-                    <span>Sign in with Google</span>
-                  </button>
-                )}
-              </div>
-            ) : (
               <>
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-[#e8e6e1]">
@@ -660,7 +614,6 @@ export function EntityManagerModal({
                   {saving ? 'Saving...' : editingId ? 'Save Changes' : 'Add Monster to Roster'}
                 </button>
               </>
-            )}
           </div>
 
           {/* Right: Saved Roster */}
@@ -733,26 +686,24 @@ export function EntityManagerModal({
                         </div>
                       </div>
 
-                      {isAdmin && (
-                        <div className="flex items-center gap-1 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() => handleEdit(enemy)}
-                            aria-label={`Edit ${enemy.name}`}
-                            className="w-8 h-8 flex items-center justify-center text-[#b0b5be] hover:text-white hover:bg-[#232934] cursor-pointer"
-                          >
-                            <Edit3 className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteEnemy(enemy.id)}
-                            aria-label={`Delete ${enemy.name}`}
-                            className="w-8 h-8 flex items-center justify-center text-[#b0b5be] hover:text-[#ff5f68] hover:bg-[#2a1518] cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleEdit(enemy)}
+                          aria-label={`Edit ${enemy.name}`}
+                          className="w-8 h-8 flex items-center justify-center text-[#b0b5be] hover:text-white hover:bg-[#232934] cursor-pointer"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void onDeleteEnemy(enemy.id)}
+                          aria-label={`Delete ${enemy.name}`}
+                          className="w-8 h-8 flex items-center justify-center text-[#b0b5be] hover:text-[#ff5f68] hover:bg-[#2a1518] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   );
                 })}

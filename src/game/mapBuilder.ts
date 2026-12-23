@@ -22,6 +22,25 @@ export interface KeyPickupVisual {
   orbMesh: THREE.Mesh;
 }
 
+export interface BreakerSwitchVisual {
+  id: string;
+  x: number;
+  z: number;
+  flipped: boolean;
+  group: THREE.Group;
+  leverMesh: THREE.Mesh;
+  lampMat: THREE.MeshStandardMaterial;
+  beamMat: THREE.MeshBasicMaterial;
+}
+
+export interface BonusTapeVisual {
+  x: number;
+  z: number;
+  collected: boolean;
+  group: THREE.Group;
+  tapeMesh: THREE.Mesh;
+}
+
 export interface EscapeDoorVisual {
   x: number;
   z: number;
@@ -37,6 +56,8 @@ export interface BuiltMapScene {
   flickerLights: FlickerLightEntry[];
   dustPoints: THREE.Points;
   keyPickups: KeyPickupVisual[];
+  breakerSwitches: BreakerSwitchVisual[];
+  bonusTape: BonusTapeVisual | null;
   escapeDoor: EscapeDoorVisual;
   dispose: () => void;
 }
@@ -200,6 +221,91 @@ function buildCompositeProp(
     const ivPole = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 1.9, 8), mats.metal);
     ivPole.position.set(w * 0.44, 0.95, -d * 0.36);
     g.add(ivPole);
+    g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
+  } else if (mapId === 'arcade') {
+    // Glowing 90s upright arcade cabinet cluster
+    const cabW = 0.85;
+    const cabH = 2.05;
+    const cabD = 0.72;
+    for (const side of [-0.52, 0.52]) {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(cabW, cabH, cabD), mats.propPrimary);
+      body.position.set(side, cabH / 2, 0);
+      body.castShadow = true;
+      g.add(body);
+      const screen = new THREE.Mesh(
+        new THREE.BoxGeometry(cabW * 0.76, 0.52, 0.08),
+        side < 0 ? mats.emissiveTube : mats.propSecondary,
+      );
+      screen.position.set(side, 1.32, cabD * 0.49);
+      g.add(screen);
+      const marquee = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.88, 0.22, 0.1), mats.propSecondary);
+      marquee.position.set(side, cabH - 0.16, cabD * 0.48);
+      g.add(marquee);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(cabW * 0.96, 0.14, 0.3), mats.trim);
+      deck.position.set(side, 0.95, cabD * 0.58);
+      g.add(deck);
+    }
+    g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
+  } else if (mapId === 'subway') {
+    // Steel I-beam station column with yellow hazard base & transit stripe
+    const h = 4.4;
+    const w = tileSize * 0.34;
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.32, w + 0.34), mats.hazard);
+    plinth.position.y = 0.16;
+    g.add(plinth);
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(w, h - 0.32, w), mats.propPrimary);
+    shaft.position.y = h / 2;
+    shaft.castShadow = true;
+    shaft.receiveShadow = true;
+    g.add(shaft);
+    const band = new THREE.Mesh(new THREE.BoxGeometry(w + 0.08, 0.24, w + 0.08), mats.propSecondary);
+    band.position.y = 1.9;
+    g.add(band);
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.42, 0.28, w + 0.42), mats.trim);
+    cap.position.y = h - 0.14;
+    g.add(cap);
+  } else if (mapId === 'library') {
+    // Tall walnut oak bookshelf filled with layered colorful book spines
+    const w = tileSize * 0.64;
+    const h = 2.95;
+    const d = 0.62;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.propPrimary);
+    frame.position.y = h / 2;
+    frame.castShadow = true;
+    frame.receiveShadow = true;
+    g.add(frame);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, 0.16, d + 0.12), mats.trim);
+    crown.position.y = h;
+    g.add(crown);
+    for (let sIdx = 0; sIdx < 4; sIdx++) {
+      const sy = 0.55 + sIdx * 0.62;
+      for (const side of [-1, 1]) {
+        const books = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.84, 0.36, 0.12),
+          sIdx % 2 === 0 ? mats.propSecondary : mats.metal,
+        );
+        books.position.set(0, sy, side * (d * 0.48));
+        g.add(books);
+      }
+    }
+    g.rotation.y = rnd > 0.5 ? Math.PI / 2 : 0;
+  } else if (mapId === 'bunker') {
+    // Industrial server rack cabinet with glowing cyan diagnostic bars
+    const w = 1.05;
+    const h = 2.55;
+    const d = 0.92;
+    const plinth = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, 0.18, d + 0.16), mats.trim);
+    plinth.position.y = 0.09;
+    g.add(plinth);
+    const rack = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mats.propPrimary);
+    rack.position.y = 0.18 + h / 2;
+    rack.castShadow = true;
+    g.add(rack);
+    for (let r = 0; r < 5; r++) {
+      const led = new THREE.Mesh(new THREE.BoxGeometry(w * 0.68, 0.08, 0.06), mats.emissiveTube);
+      led.position.set(0, 0.65 + r * 0.42, d * 0.51);
+      g.add(led);
+    }
     g.rotation.y = Math.floor(rnd * 4) * (Math.PI / 2);
   } else {
     const h = 5.0;
@@ -418,6 +524,111 @@ export function buildMapScene(
     });
   }
 
+  // ---- Build Power Breaker Switch Consoles (S) ----
+  const breakerSwitches: BreakerSwitchVisual[] = [];
+  const brkBaseGeo = new THREE.BoxGeometry(0.95, 2.15, 0.56);
+  const brkLeverGeo = new THREE.BoxGeometry(0.14, 0.56, 0.12);
+  const brkLampGeo = new THREE.BoxGeometry(0.56, 0.22, 0.08);
+  const brkRingGeo = new THREE.RingGeometry(0.58, 0.72, 24);
+  geometries.push(brkBaseGeo, brkLeverGeo, brkLampGeo, brkRingGeo);
+
+  for (let i = 0; i < grid.breakerTiles.length; i++) {
+    const bt = grid.breakerTiles[i];
+    const { x, z } = tileToWorld(grid, bt.col, bt.row);
+    const bg = new THREE.Group();
+    bg.position.set(x, 0, z);
+
+    const box = new THREE.Mesh(brkBaseGeo, mats.metal);
+    box.position.y = 1.075;
+    bg.add(box);
+
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: 0xff7043,
+      emissive: 0xff5722,
+      emissiveIntensity: 2.2,
+      roughness: 0.2,
+    });
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xff7043,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    extraMaterials.push(lampMat, beamMat);
+
+    const lamp = new THREE.Mesh(brkLampGeo, lampMat);
+    lamp.position.set(0, 1.85, 0.29);
+    bg.add(lamp);
+
+    const lever = new THREE.Mesh(brkLeverGeo, mats.hazard);
+    lever.position.set(0, 1.25, 0.36);
+    lever.rotation.x = 0.55;
+    bg.add(lever);
+
+    const floorRing = new THREE.Mesh(brkRingGeo, beamMat);
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = 0.04;
+    bg.add(floorRing);
+
+    group.add(bg);
+    breakerSwitches.push({
+      id: `breaker-${i}`,
+      x,
+      z,
+      flipped: false,
+      group: bg,
+      leverMesh: lever,
+      lampMat,
+      beamMat,
+    });
+  }
+
+  // ---- Build Optional Bonus VHS Signal Tape (T) ----
+  let bonusTape: BonusTapeVisual | null = null;
+  if (grid.tapeTile) {
+    const tp = tileToWorld(grid, grid.tapeTile.col, grid.tapeTile.row);
+    const tg = new THREE.Group();
+    tg.position.set(tp.x, 0, tp.z);
+
+    const tapeGeo = new THREE.BoxGeometry(0.68, 0.4, 0.16);
+    const tapeBeamGeo = new THREE.CylinderGeometry(0.05, 0.18, 2.8, 12, 1, true);
+    geometries.push(tapeGeo, tapeBeamGeo);
+
+    const tapeMat = new THREE.MeshStandardMaterial({
+      color: 0xe879f9,
+      emissive: 0xc026d3,
+      emissiveIntensity: 2.0,
+      roughness: 0.22,
+      metalness: 0.5,
+    });
+    const tapeBeamMat = new THREE.MeshBasicMaterial({
+      color: 0xd946ef,
+      transparent: true,
+      opacity: 0.25,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    extraMaterials.push(tapeMat, tapeBeamMat);
+
+    const tapeMesh = new THREE.Mesh(tapeGeo, tapeMat);
+    tapeMesh.position.y = 1.25;
+    tg.add(tapeMesh);
+
+    const tBeam = new THREE.Mesh(tapeBeamGeo, tapeBeamMat);
+    tBeam.position.y = 1.4;
+    tg.add(tBeam);
+
+    group.add(tg);
+    bonusTape = {
+      x: tp.x,
+      z: tp.z,
+      collected: false,
+      group: tg,
+      tapeMesh,
+    };
+  }
+
   // ---- Build 3D Escape Door Exit Portal ----
   const doorPos = tileToWorld(grid, grid.doorTile.col, grid.doorTile.row);
   const doorGroup = new THREE.Group();
@@ -515,6 +726,8 @@ export function buildMapScene(
     flickerLights,
     dustPoints,
     keyPickups,
+    breakerSwitches,
+    bonusTape,
     escapeDoor,
     dispose: () => {
       for (const geo of geometries) geo.dispose();

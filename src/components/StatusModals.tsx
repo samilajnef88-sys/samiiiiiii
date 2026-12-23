@@ -104,32 +104,38 @@ export function GameOverModal({ snapshot, onRetry, onReturnToTitle }: GameOverMo
           <div className="absolute inset-0 vhs-scanlines opacity-40 pointer-events-none" />
         </div>
 
-        <div className="w-full grid grid-cols-3 gap-2.5 text-center border-y border-[#e8e6e1]/12 py-3.5">
+        <div className="w-full grid grid-cols-4 gap-2 text-center border-y border-[#e8e6e1]/12 py-3.5">
           <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
               {formatSurvivalTime(snapshot.survivedSeconds)}
             </div>
-            <div className="text-[11px] text-[#9b8d8f] mt-0.5">Survived</div>
+            <div className="text-[10px] text-[#9b8d8f] mt-0.5">Survived</div>
           </div>
           <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
               {snapshot.mode === 'escape' || snapshot.mode === 'multiplayer'
                 ? `${snapshot.keysCollected}/${snapshot.keysRequired}`
                 : formatSurvivalTime(snapshot.bestSeconds)}
             </div>
-            <div className="text-[11px] text-[#9b8d8f] mt-0.5">
+            <div className="text-[10px] text-[#9b8d8f] mt-0.5">
               {snapshot.mode === 'escape' || snapshot.mode === 'multiplayer'
-                ? 'Keys Found'
+                ? 'Keys'
                 : snapshot.isNewRecord
-                  ? 'New Record'
-                  : 'Best Time'}
+                  ? 'New Best'
+                  : 'Best'}
             </div>
           </div>
           <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
-              {snapshot.closeCalls}
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#86f2ff]">
+              {snapshot.breakersFlipped}/{snapshot.breakersRequired}
             </div>
-            <div className="text-[11px] text-[#9b8d8f] mt-0.5">Close Calls</div>
+            <div className="text-[10px] text-[#9b8d8f] mt-0.5">Breakers</div>
+          </div>
+          <div>
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#f5b6ff]">
+              {snapshot.tapeCollected ? '1/1' : '0/1'}
+            </div>
+            <div className="text-[10px] text-[#9b8d8f] mt-0.5">Tape</div>
           </div>
         </div>
 
@@ -195,26 +201,30 @@ export function VictoryModal({ snapshot, onNextLevel, onReplay, onReturnToTitle 
           </p>
         </div>
 
-        <div className="w-full grid grid-cols-3 gap-2.5 text-center border-y border-[#e8e6e1]/12 py-3.5">
+        <div className="w-full grid grid-cols-4 gap-2 text-center border-y border-[#e8e6e1]/12 py-3.5">
           <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
               {formatSurvivalTime(snapshot.clearSeconds)}
             </div>
-            <div className="text-[11px] text-[#8db09b] mt-0.5">Clear Time</div>
+            <div className="text-[10px] text-[#8db09b] mt-0.5">Time</div>
           </div>
           <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
-              {formatSurvivalTime(snapshot.bestEscapeSeconds)}
-            </div>
-            <div className="text-[11px] text-[#8db09b] mt-0.5">
-              {snapshot.isNewRecord ? 'New Best' : 'Best Escape'}
-            </div>
-          </div>
-          <div>
-            <div className="font-mono text-xl font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
               {snapshot.keysCollected}/{snapshot.keysRequired}
             </div>
-            <div className="text-[11px] text-[#8db09b] mt-0.5">Keys Found</div>
+            <div className="text-[10px] text-[#8db09b] mt-0.5">Keys</div>
+          </div>
+          <div>
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#86f2ff]">
+              {snapshot.breakersFlipped}/{snapshot.breakersRequired}
+            </div>
+            <div className="text-[10px] text-[#8db09b] mt-0.5">Breakers</div>
+          </div>
+          <div>
+            <div className="font-mono text-lg font-semibold tabular-nums text-[#f5b6ff]">
+              {snapshot.tapeCollected ? '1/1' : '0/1'}
+            </div>
+            <div className="text-[10px] text-[#8db09b] mt-0.5">Tape</div>
           </div>
         </div>
 

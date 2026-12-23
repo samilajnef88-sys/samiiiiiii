@@ -143,6 +143,9 @@ export class FriendsHorrorEngine {
 
   private keysCollected = 0;
   private keysRequired = 0;
+  private breakersFlipped = 0;
+  private breakersRequired = 0;
+  private tapeCollected = false;
   private doorUnlocked = false;
   private pickupToast = '';
   private pickupToastTimer = 0;
@@ -275,17 +278,32 @@ export class FriendsHorrorEngine {
 
   private resetObjectives(): void {
     this.keysCollected = 0;
+    this.breakersFlipped = 0;
+    this.tapeCollected = false;
     this.doorUnlocked = false;
     this.pickupToast = '';
     this.pickupToastTimer = 0;
     if (!this.builtMap) {
       this.keysRequired = 0;
+      this.breakersRequired = 0;
       return;
     }
     this.keysRequired = this.builtMap.keyPickups.length;
     for (const kp of this.builtMap.keyPickups) {
       kp.collected = false;
       kp.group.visible = true;
+    }
+    this.breakersRequired = this.builtMap.breakerSwitches.length;
+    for (const bs of this.builtMap.breakerSwitches) {
+      bs.flipped = false;
+      bs.leverMesh.rotation.x = 0.55;
+      bs.lampMat.color.setHex(0xff7043);
+      bs.lampMat.emissive.setHex(0xff5722);
+      bs.beamMat.color.setHex(0xff7043);
+    }
+    if (this.builtMap.bonusTape) {
+      this.builtMap.bonusTape.collected = false;
+      this.builtMap.bonusTape.group.visible = true;
     }
     const door = this.builtMap.escapeDoor;
     door.unlocked = false;
@@ -441,27 +459,81 @@ export class FriendsHorrorEngine {
       let vis = this.remotePlayers.get(p.id);
       if (!vis) {
         const g = new THREE.Group();
+        const app = p.appearance;
+        const suitHex = app?.suitColor || p.color || '#6aa3d5';
+        const visorHex = app?.visorColor || '#ffeec2';
+        const style = app?.style || 'survivor';
+        const accessory = app?.accessory || 'backpack';
+
         const bodyMat = new THREE.MeshStandardMaterial({
-          color: new THREE.Color(p.color || '#6aa3d5'),
-          roughness: 0.6,
-          metalness: 0.15,
+          color: new THREE.Color(suitHex),
+          roughness: style === 'hazmat' ? 0.35 : 0.62,
+          metalness: style === 'hazmat' ? 0.25 : 0.12,
         });
-        const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.32, 0.88, 6, 12), bodyMat);
+        const bodyRadius = style === 'hazmat' ? 0.36 : style === 'scout' ? 0.28 : 0.32;
+        const body = new THREE.Mesh(new THREE.CapsuleGeometry(bodyRadius, 0.88, 6, 12), bodyMat);
         body.position.y = 0.82;
         g.add(body);
 
-        const headMat = new THREE.MeshStandardMaterial({ color: 0xe6ddd0, roughness: 0.7 });
+        const headMat = new THREE.MeshStandardMaterial({
+          color: style === 'hazmat' ? new THREE.Color(suitHex) : 0xe6ddd0,
+          roughness: style === 'hazmat' ? 0.38 : 0.7,
+        });
         const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 12, 12), headMat);
         head.position.y = 1.56;
         g.add(head);
 
-        // Glowing headlamp visor dot so friends are readable in dark corridors
+        if (style === 'hoodie') {
+          const hood = new THREE.Mesh(
+            new THREE.TorusGeometry(0.24, 0.08, 8, 16),
+            bodyMat,
+          );
+          hood.rotation.x = Math.PI / 2;
+          hood.position.set(0, 1.44, 0.05);
+          g.add(hood);
+        }
+
+        // Glowing visor/headlamp dot in player's chosen visor color
         const visor = new THREE.Mesh(
-          new THREE.BoxGeometry(0.26, 0.08, 0.12),
-          new THREE.MeshBasicMaterial({ color: 0xffeec2 }),
+          new THREE.BoxGeometry(0.28, style === 'hazmat' ? 0.14 : 0.09, 0.14),
+          new THREE.MeshBasicMaterial({ color: new THREE.Color(visorHex) }),
         );
         visor.position.set(0, 1.58, -0.2);
         g.add(visor);
+
+        // Chosen accessory
+        if (accessory === 'backpack') {
+          const pack = new THREE.Mesh(
+            new THREE.BoxGeometry(0.38, 0.46, 0.22),
+            new THREE.MeshStandardMaterial({ color: 0x262930, roughness: 0.7 }),
+          );
+          pack.position.set(0, 0.92, 0.34);
+          g.add(pack);
+        } else if (accessory === 'headset') {
+          const band = new THREE.Mesh(
+            new THREE.TorusGeometry(0.25, 0.03, 6, 16, Math.PI),
+            new THREE.MeshStandardMaterial({ color: 0x202226, roughness: 0.4, metalness: 0.7 }),
+          );
+          band.position.set(0, 1.58, 0);
+          g.add(band);
+          for (const side of [-0.25, 0.25]) {
+            const cup = new THREE.Mesh(
+              new THREE.CylinderGeometry(0.08, 0.08, 0.06, 10),
+              new THREE.MeshStandardMaterial({ color: new THREE.Color(visorHex), roughness: 0.3 }),
+            );
+            cup.rotation.z = Math.PI / 2;
+            cup.position.set(side, 1.56, 0);
+            g.add(cup);
+          }
+        } else if (accessory === 'halo') {
+          const halo = new THREE.Mesh(
+            new THREE.TorusGeometry(0.28, 0.025, 8, 24),
+            new THREE.MeshBasicMaterial({ color: new THREE.Color(visorHex) }),
+          );
+          halo.rotation.x = Math.PI / 2;
+          halo.position.set(0, 1.98, 0);
+          g.add(halo);
+        }
 
         this.scene.add(g);
         vis = { group: g, targetX: p.x, targetY: p.y, targetZ: p.z, targetYaw: p.yaw };
@@ -882,6 +954,12 @@ export class FriendsHorrorEngine {
         kp.orbMesh.rotation.y = this.elapsedTotal * 1.9 + i;
         kp.orbMesh.position.y = 1.25 + Math.sin(this.elapsedTotal * 2.8 + i * 1.2) * 0.14;
       }
+
+      // Animate floating bonus VHS signal tape
+      if (this.builtMap.bonusTape && !this.builtMap.bonusTape.collected) {
+        this.builtMap.bonusTape.tapeMesh.rotation.y = this.elapsedTotal * 2.2;
+        this.builtMap.bonusTape.tapeMesh.position.y = 1.25 + Math.sin(this.elapsedTotal * 3.1) * 0.16;
+      }
     }
 
     // Interpolate any connected multiplayer player avatars smoothly
@@ -940,7 +1018,7 @@ export class FriendsHorrorEngine {
 
     if (kin.jumped) this.audio.playJump();
     if (kin.landed) {
-      this.audio.playFootstep(false, true);
+      this.audio.playFootstep(false, true, this.grid.meta.surface);
       this.cameraTrauma = Math.max(this.cameraTrauma, 0.12);
     }
 
@@ -955,14 +1033,14 @@ export class FriendsHorrorEngine {
     this.player.x = resolved.x;
     this.player.z = resolved.z;
 
-    // Footsteps & head-bob synced strictly to distance traveled
+    // Footsteps & head-bob synced strictly to distance traveled + map floor material
     if (this.player.grounded && movedDist > 0.002) {
       this.stepDistAccum += movedDist;
       this.headBobPhase += movedDist * (kin.isSprinting ? 2.4 : 1.9);
       const stepStride = kin.isSprinting ? 2.15 : 1.85;
       if (this.stepDistAccum >= stepStride) {
         this.stepDistAccum -= stepStride;
-        this.audio.playFootstep(kin.isSprinting);
+        this.audio.playFootstep(kin.isSprinting, false, this.grid.meta.surface);
       }
     }
 
@@ -1004,7 +1082,7 @@ export class FriendsHorrorEngine {
       }
     }
 
-    // Key pickup & Escape Door progression
+    // Multi-objective progression: Keys (K) + Power Breakers (S) + Bonus Signal Tape (T) -> Escape Door (D)
     if (this.builtMap && (this.mode === 'escape' || this.mode === 'multiplayer')) {
       for (let i = 0; i < this.builtMap.keyPickups.length; i++) {
         const kp = this.builtMap.keyPickups[i];
@@ -1015,12 +1093,56 @@ export class FriendsHorrorEngine {
           kp.group.visible = false;
           this.keysCollected += 1;
           this.audio.playKeyPickup();
-          if (this.keysCollected >= this.keysRequired && !this.doorUnlocked) {
+          if (
+            this.keysCollected >= this.keysRequired &&
+            this.breakersFlipped >= this.breakersRequired &&
+            !this.doorUnlocked
+          ) {
             this.unlockEscapeDoor();
           } else {
             this.pickupToast = `Collected ${this.grid.meta.keyItemName} (${this.keysCollected}/${this.keysRequired})`;
             this.pickupToastTimer = 2.8;
           }
+        }
+      }
+
+      for (let i = 0; i < this.builtMap.breakerSwitches.length; i++) {
+        const bs = this.builtMap.breakerSwitches[i];
+        if (bs.flipped) continue;
+        const dist = Math.hypot(bs.x - this.player.x, bs.z - this.player.z);
+        if (dist < 2.05) {
+          bs.flipped = true;
+          bs.leverMesh.rotation.x = -0.55;
+          bs.lampMat.color.setHex(0x00e5ff);
+          bs.lampMat.emissive.setHex(0x00bcd4);
+          bs.beamMat.color.setHex(0x00e5ff);
+          this.breakersFlipped += 1;
+          this.audio.playBreakerFlip();
+          if (
+            this.keysCollected >= this.keysRequired &&
+            this.breakersFlipped >= this.breakersRequired &&
+            !this.doorUnlocked
+          ) {
+            this.unlockEscapeDoor();
+          } else {
+            this.pickupToast = `Breaker Powered (${this.breakersFlipped}/${this.breakersRequired})`;
+            this.pickupToastTimer = 2.8;
+          }
+        }
+      }
+
+      if (this.builtMap.bonusTape && !this.builtMap.bonusTape.collected) {
+        const tDist = Math.hypot(
+          this.builtMap.bonusTape.x - this.player.x,
+          this.builtMap.bonusTape.z - this.player.z,
+        );
+        if (tDist < 1.9) {
+          this.builtMap.bonusTape.collected = true;
+          this.builtMap.bonusTape.group.visible = false;
+          this.tapeCollected = true;
+          this.audio.playTapePickup();
+          this.pickupToast = 'Bonus Signal Tape Recovered!';
+          this.pickupToastTimer = 3.2;
         }
       }
 
@@ -1206,6 +1328,9 @@ export class FriendsHorrorEngine {
       closeCalls: this.closeCalls,
       keysCollected: this.keysCollected,
       keysRequired: this.keysRequired,
+      breakersFlipped: this.breakersFlipped,
+      breakersRequired: this.breakersRequired,
+      tapeCollected: this.tapeCollected,
       killerName: killer.data.name,
       killerImageDataUrl: killer.data.imageDataUrl,
       killerArchetype: killer.data.archetype,
@@ -1236,6 +1361,9 @@ export class FriendsHorrorEngine {
       levelNumber: this.grid.meta.levelNumber,
       keysCollected: this.keysCollected,
       keysRequired: this.keysRequired,
+      breakersFlipped: this.breakersFlipped,
+      breakersRequired: this.breakersRequired,
+      tapeCollected: this.tapeCollected,
       closeCalls: this.closeCalls,
       difficulty: this.settings.difficulty,
       isNewRecord,
@@ -1261,12 +1389,22 @@ export class FriendsHorrorEngine {
     );
 
     const keyBlips: RadarBlip[] = [];
+    const breakerBlips: RadarBlip[] = [];
+    let tapeBlip: RadarBlip | null = null;
     let doorBlip: RadarBlip | null = null;
     if (this.builtMap && (this.mode === 'escape' || this.mode === 'multiplayer')) {
       for (const kp of this.builtMap.keyPickups) {
         if (!kp.collected) {
           keyBlips.push(this.computeBlip(kp.x, kp.z, '#f5c542'));
         }
+      }
+      for (const bs of this.builtMap.breakerSwitches) {
+        if (!bs.flipped) {
+          breakerBlips.push(this.computeBlip(bs.x, bs.z, '#00e5ff'));
+        }
+      }
+      if (this.builtMap.bonusTape && !this.builtMap.bonusTape.collected) {
+        tapeBlip = this.computeBlip(this.builtMap.bonusTape.x, this.builtMap.bonusTape.z, '#e879f9');
       }
       doorBlip = this.computeBlip(
         this.builtMap.escapeDoor.x,
@@ -1290,9 +1428,14 @@ export class FriendsHorrorEngine {
       pointerLocked: this.isPointerLocked,
       threatBlipAngles: blips,
       keyBlips,
+      breakerBlips,
+      tapeBlip,
       doorBlip,
       keysCollected: this.keysCollected,
       keysRequired: this.keysRequired,
+      breakersFlipped: this.breakersFlipped,
+      breakersRequired: this.breakersRequired,
+      tapeCollected: this.tapeCollected,
       doorUnlocked: this.doorUnlocked,
       pickupToast: this.pickupToast,
       closeCalls: this.closeCalls,

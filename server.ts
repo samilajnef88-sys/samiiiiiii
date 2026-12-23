@@ -12,9 +12,110 @@ const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 
 const PLAYER_COLORS = ['#6aa3d5', '#d4a348', '#5fa4ad', '#b876a8', '#7fb069', '#d96b43'];
+const DATA_DIR = path.resolve(__dirname, '.data');
+const FRIENDS_FILE = path.join(DATA_DIR, 'friends.json');
+
+interface AppearanceData {
+  suitColor: string;
+  visorColor: string;
+  style: string;
+  accessory: string;
+}
+
+const DEFAULT_APPEARANCE: AppearanceData = {
+  suitColor: '#3b6ea5',
+  visorColor: '#ffe8a8',
+  style: 'survivor',
+  accessory: 'backpack',
+};
+
+interface KnownPlayerRecord {
+  playerId: string;
+  name: string;
+  friendCode: string;
+  appearance: AppearanceData;
+}
+
+interface StoredRequest {
+  id: string;
+  fromId: string;
+  toId: string;
+  createdAt: number;
+}
+
+interface PersistedFriendsData {
+  players: Record<string, KnownPlayerRecord>;
+  friendships: Array<[string, string]>;
+  requests: StoredRequest[];
+}
+
+function loadFriendsData(): PersistedFriendsData {
+  try {
+    if (fs.existsSync(FRIENDS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(FRIENDS_FILE, 'utf8')) as Partial<PersistedFriendsData>;
+      return {
+        players: parsed.players && typeof parsed.players === 'object' ? parsed.players : {},
+        friendships: Array.isArray(parsed.friendships) ? parsed.friendships : [],
+        requests: Array.isArray(parsed.requests) ? parsed.requests : [],
+      };
+    }
+  } catch {
+    // ignore corrupt file
+  }
+  return { players: {}, friendships: [], requests: [] };
+}
+
+function saveFriendsData(data: PersistedFriendsData): void {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(FRIENDS_FILE, JSON.stringify(data, null, 2), 'utf8');
+  } catch {
+    // ignore write failures in read-only environments
+  }
+}
+
+const friendsStore = loadFriendsData();
+
+function sanitizeAppearance(raw: unknown): AppearanceData {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_APPEARANCE };
+  const r = raw as Record<string, unknown>;
+  const style = ['survivor', 'hoodie', 'hazmat', 'scout'].includes(String(r.style))
+    ? String(r.style)
+    : 'survivor';
+  const accessory = ['none', 'headset', 'backpack', 'halo'].includes(String(r.accessory))
+    ? String(r.accessory)
+    : 'backpack';
+  return {
+    suitColor: typeof r.suitColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.suitColor)
+      ? r.suitColor
+      : DEFAULT_APPEARANCE.suitColor,
+    visorColor: typeof r.visorColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.visorColor)
+      ? r.visorColor
+      : DEFAULT_APPEARANCE.visorColor,
+    style,
+    accessory,
+  };
+}
+
+function normalizeFriendCode(name: string, rawCode?: unknown): string {
+  const s = typeof rawCode === 'string' ? rawCode.trim().toUpperCase().slice(0, 12) : '';
+  if (/^[A-Z0-9]{2,6}-\d{4}$/.test(s)) return s;
+  const prefix = name.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'PLAY';
+  return `${prefix}-${Math.floor(1000 + Math.random() * 9000)}`;
+}
+
+interface OnlineSession {
+  clientId: string;
+  playerId: string | null;
+  ws: WebSocket;
+  currentRoomCode: string | null;
+}
+
+const onlineSessions = new Map<string, OnlineSession>();
 
 interface PlayerRecord {
   id: string;
+  playerId: string;
   name: string;
   x: number;
   y: number;
@@ -22,6 +123,7 @@ interface PlayerRecord {
   yaw: number;
   alive: boolean;
   color: string;
+  appearance: AppearanceData;
   ws: WebSocket;
 }
 
@@ -57,6 +159,7 @@ function serializeRoom(room: RoomRecord) {
     enemies: room.enemies,
     players: Array.from(room.players.values()).map((p) => ({
       id: p.id,
+      playerId: p.playerId,
       name: p.name,
       x: p.x,
       y: p.y,
@@ -64,6 +167,7 @@ function serializeRoom(room: RoomRecord) {
       yaw: p.yaw,
       alive: p.alive,
       color: p.color,
+      appearance: p.appearance,
     })),
   };
 }
@@ -78,20 +182,173 @@ function broadcast(room: RoomRecord, payload: unknown, excludeId?: string) {
   }
 }
 
-function removeFromCurrentRoom(clientId: string, currentCode: string | null) {
-  if (!currentCode) return;
-  const room = rooms.get(currentCode);
+function findOnlineByPlayerId(playerId: string): OnlineSession[] {
+  const list: OnlineSession[] = [];
+  for (const s of onlineSessions.values()) {
+    if (s.playerId === playerId && s.ws.readyState === WebSocket.OPEN) {
+      list.push(s);
+    }
+  }
+  return list;
+}
+
+function areFriends(a: string, b: string): boolean {
+  return friendsStore.friendships.some(
+    ([x, y]) => (x === a && y === b) || (x === b && y === a),
+  );
+}
+
+function getFriendsForPlayer(playerId: string) {
+  const onlineMap = new Map<string, string | null>();
+  for (const s of onlineSessions.values()) {
+    if (s.playerId && s.ws.readyState === WebSocket.OPEN) {
+      onlineMap.set(s.playerId, s.currentRoomCode);
+    }
+  }
+
+  const friendIds = new Set<string>();
+  for (const [a, b] of friendsStore.friendships) {
+    if (a === playerId) friendIds.add(b);
+    if (b === playerId) friendIds.add(a);
+  }
+
+  const friends = Array.from(friendIds)
+    .map((fid) => {
+      const rec = friendsStore.players[fid];
+      if (!rec) return null;
+      return {
+        playerId: rec.playerId,
+        name: rec.name,
+        friendCode: rec.friendCode,
+        appearance: rec.appearance,
+        online: onlineMap.has(fid),
+        inRoomCode: onlineMap.get(fid) ?? null,
+      };
+    })
+    .filter(Boolean);
+
+  const incomingRequests = friendsStore.requests
+    .filter((r) => r.toId === playerId)
+    .map((r) => {
+      const from = friendsStore.players[r.fromId];
+      const to = friendsStore.players[r.toId];
+      if (!from || !to) return null;
+      return {
+        id: r.id,
+        fromId: from.playerId,
+        fromName: from.name,
+        fromCode: from.friendCode,
+        fromAppearance: from.appearance,
+        toId: to.playerId,
+        toName: to.name,
+        toCode: to.friendCode,
+        createdAt: r.createdAt,
+      };
+    })
+    .filter(Boolean);
+
+  const outgoingRequests = friendsStore.requests
+    .filter((r) => r.fromId === playerId)
+    .map((r) => {
+      const from = friendsStore.players[r.fromId];
+      const to = friendsStore.players[r.toId];
+      if (!from || !to) return null;
+      return {
+        id: r.id,
+        fromId: from.playerId,
+        fromName: from.name,
+        fromCode: from.friendCode,
+        fromAppearance: from.appearance,
+        toId: to.playerId,
+        toName: to.name,
+        toCode: to.friendCode,
+        createdAt: r.createdAt,
+      };
+    })
+    .filter(Boolean);
+
+  const onlinePlayers = Array.from(onlineMap.entries())
+    .filter(([pid]) => pid !== playerId && Boolean(friendsStore.players[pid]))
+    .map(([pid, roomCode]) => {
+      const rec = friendsStore.players[pid];
+      return {
+        playerId: rec.playerId,
+        name: rec.name,
+        friendCode: rec.friendCode,
+        appearance: rec.appearance,
+        online: true,
+        inRoomCode: roomCode,
+      };
+    });
+
+  return { friends, incomingRequests, outgoingRequests, onlinePlayers };
+}
+
+function sendFriendsState(session: OnlineSession) {
+  if (!session.playerId || session.ws.readyState !== WebSocket.OPEN) return;
+  const state = getFriendsForPlayer(session.playerId);
+  session.ws.send(JSON.stringify({ type: 'friends:state', ...state }));
+}
+
+function broadcastAllFriendsStates() {
+  for (const s of onlineSessions.values()) {
+    if (s.playerId && s.ws.readyState === WebSocket.OPEN) {
+      sendFriendsState(s);
+    }
+  }
+}
+
+function registerOrUpdatePlayer(
+  session: OnlineSession,
+  rawPlayerId: unknown,
+  rawName: unknown,
+  rawCode: unknown,
+  rawAppearance: unknown,
+) {
+  const playerId = String(rawPlayerId || '').trim().slice(0, 64) || session.clientId;
+  const name = String(rawName || 'Survivor').trim().slice(0, 20) || 'Survivor';
+  const friendCode = normalizeFriendCode(name, rawCode);
+  const appearance = sanitizeAppearance(rawAppearance);
+
+  session.playerId = playerId;
+  friendsStore.players[playerId] = {
+    playerId,
+    name,
+    friendCode,
+    appearance,
+  };
+  saveFriendsData(friendsStore);
+
+  // Sync updated name/appearance into active room if currently inside one
+  if (session.currentRoomCode) {
+    const room = rooms.get(session.currentRoomCode);
+    const pr = room?.players.get(session.clientId);
+    if (room && pr) {
+      pr.name = name;
+      pr.appearance = appearance;
+      pr.color = appearance.suitColor;
+      broadcast(room, { type: 'room:state', room: serializeRoom(room) });
+    }
+  }
+  broadcastAllFriendsStates();
+}
+
+function removeFromCurrentRoom(session: OnlineSession) {
+  const code = session.currentRoomCode;
+  if (!code) return;
+  session.currentRoomCode = null;
+  const room = rooms.get(code);
   if (!room) return;
-  room.players.delete(clientId);
+  room.players.delete(session.clientId);
   if (room.players.size === 0) {
-    rooms.delete(currentCode);
+    rooms.delete(code);
     return;
   }
-  if (room.hostId === clientId) {
+  if (room.hostId === session.clientId) {
     const first = room.players.values().next().value;
     if (first) room.hostId = first.id;
   }
-  broadcast(room, { type: 'player:left', playerId: clientId });
+  broadcast(room, { type: 'player:left', playerId: session.clientId });
   broadcast(room, { type: 'room:state', room: serializeRoom(room) });
 }
 
@@ -100,7 +357,7 @@ async function startServer() {
   app.use(express.json());
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true, activeRooms: rooms.size });
+    res.json({ ok: true, activeRooms: rooms.size, onlineCount: onlineSessions.size });
   });
 
   const server = http.createServer(app);
@@ -108,7 +365,13 @@ async function startServer() {
 
   wss.on('connection', (ws) => {
     const clientId = `p-${nextClientNum++}`;
-    let currentRoomCode: string | null = null;
+    const session: OnlineSession = {
+      clientId,
+      playerId: null,
+      ws,
+      currentRoomCode: null,
+    };
+    onlineSessions.set(clientId, session);
 
     ws.on('message', (raw) => {
       let msg: Record<string, unknown>;
@@ -123,14 +386,116 @@ async function startServer() {
         if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(payload));
       };
 
+      if (type === 'player:hello') {
+        registerOrUpdatePlayer(session, msg.playerId, msg.playerName, msg.friendCode, msg.appearance);
+        return;
+      }
+
+      if (type === 'friend:request') {
+        if (!session.playerId) return;
+        const query = String(msg.targetQuery || '').trim().toUpperCase();
+        if (!query) {
+          sendSelf({ type: 'room:error', message: 'Enter a friend code or name.' });
+          return;
+        }
+        const target = Object.values(friendsStore.players).find(
+          (p) =>
+            p.playerId !== session.playerId &&
+            (p.friendCode.toUpperCase() === query || p.name.toUpperCase() === query),
+        );
+        if (!target) {
+          sendSelf({ type: 'room:error', message: `No player found matching "${msg.targetQuery}".` });
+          return;
+        }
+        if (areFriends(session.playerId, target.playerId)) {
+          sendSelf({ type: 'room:error', message: `You are already friends with ${target.name}.` });
+          return;
+        }
+        const exists = friendsStore.requests.some(
+          (r) =>
+            (r.fromId === session.playerId && r.toId === target.playerId) ||
+            (r.fromId === target.playerId && r.toId === session.playerId),
+        );
+        if (exists) {
+          sendSelf({ type: 'room:error', message: 'A friend request is already pending.' });
+          return;
+        }
+        friendsStore.requests.push({
+          id: `fr-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+          fromId: session.playerId,
+          toId: target.playerId,
+          createdAt: Date.now(),
+        });
+        saveFriendsData(friendsStore);
+        broadcastAllFriendsStates();
+        return;
+      }
+
+      if (type === 'friend:respond') {
+        if (!session.playerId) return;
+        const requestId = String(msg.requestId || '');
+        const accept = Boolean(msg.accept);
+        const idx = friendsStore.requests.findIndex((r) => r.id === requestId);
+        if (idx === -1) return;
+        const req = friendsStore.requests[idx];
+        if (req.toId !== session.playerId && req.fromId !== session.playerId) return;
+        friendsStore.requests.splice(idx, 1);
+        if (accept && req.toId === session.playerId && !areFriends(req.fromId, req.toId)) {
+          friendsStore.friendships.push([req.fromId, req.toId]);
+        }
+        saveFriendsData(friendsStore);
+        broadcastAllFriendsStates();
+        return;
+      }
+
+      if (type === 'friend:remove') {
+        if (!session.playerId) return;
+        const targetId = String(msg.targetPlayerId || '');
+        friendsStore.friendships = friendsStore.friendships.filter(
+          ([a, b]) => !((a === session.playerId && b === targetId) || (a === targetId && b === session.playerId)),
+        );
+        saveFriendsData(friendsStore);
+        broadcastAllFriendsStates();
+        return;
+      }
+
+      if (type === 'friend:invite') {
+        if (!session.playerId || !session.currentRoomCode) return;
+        const room = rooms.get(session.currentRoomCode);
+        const sender = friendsStore.players[session.playerId];
+        const targetId = String(msg.targetPlayerId || '');
+        if (!room || !sender || !targetId) return;
+        const targets = findOnlineByPlayerId(targetId);
+        const notice = {
+          id: `inv-${Date.now().toString(36)}`,
+          fromName: sender.name,
+          roomCode: room.roomCode,
+          mapId: room.mapId,
+        };
+        for (const t of targets) {
+          t.ws.send(JSON.stringify({ type: 'friend:invite', invite: notice }));
+        }
+        return;
+      }
+
       if (type === 'room:create') {
-        removeFromCurrentRoom(clientId, currentRoomCode);
+        if (msg.playerId || msg.playerName) {
+          registerOrUpdatePlayer(
+            session,
+            msg.playerId ?? session.playerId,
+            msg.playerName,
+            msg.friendCode,
+            msg.appearance,
+          );
+        }
+        removeFromCurrentRoom(session);
         const roomCode = generateRoomCode();
         const playerName = String(msg.playerName || 'Survivor').trim().slice(0, 20) || 'Survivor';
+        const appearance = sanitizeAppearance(msg.appearance);
         const room: RoomRecord = {
           roomCode,
           hostId: clientId,
-          mapId: String(msg.mapId || 'school'),
+          mapId: String(msg.mapId || 'backrooms'),
           difficulty: String(msg.difficulty || 'normal'),
           status: 'lobby',
           enemies: Array.isArray(msg.enemies) ? msg.enemies.slice(0, 8) : [],
@@ -138,18 +503,21 @@ async function startServer() {
         };
         room.players.set(clientId, {
           id: clientId,
+          playerId: session.playerId || clientId,
           name: playerName,
           x: 0,
           y: 0,
           z: 0,
           yaw: 0,
           alive: true,
-          color: PLAYER_COLORS[0],
+          color: appearance.suitColor || PLAYER_COLORS[0],
+          appearance,
           ws,
         });
         rooms.set(roomCode, room);
-        currentRoomCode = roomCode;
+        session.currentRoomCode = roomCode;
         sendSelf({ type: 'room:created', clientId, room: serializeRoom(room) });
+        broadcastAllFriendsStates();
       } else if (type === 'room:join') {
         const code = String(msg.roomCode || '').trim().toUpperCase();
         const room = rooms.get(code);
@@ -161,37 +529,50 @@ async function startServer() {
           sendSelf({ type: 'room:error', message: 'Room is full (max 8 survivors).' });
           return;
         }
-        removeFromCurrentRoom(clientId, currentRoomCode);
+        if (msg.playerId || msg.playerName) {
+          registerOrUpdatePlayer(
+            session,
+            msg.playerId ?? session.playerId,
+            msg.playerName,
+            msg.friendCode,
+            msg.appearance,
+          );
+        }
+        removeFromCurrentRoom(session);
         const playerName = String(msg.playerName || 'Survivor').trim().slice(0, 20) || 'Survivor';
-        const color = PLAYER_COLORS[room.players.size % PLAYER_COLORS.length];
+        const appearance = sanitizeAppearance(msg.appearance);
+        const fallbackColor = PLAYER_COLORS[room.players.size % PLAYER_COLORS.length];
         room.players.set(clientId, {
           id: clientId,
+          playerId: session.playerId || clientId,
           name: playerName,
           x: 0,
           y: 0,
           z: 0,
           yaw: 0,
           alive: true,
-          color,
+          color: appearance.suitColor || fallbackColor,
+          appearance,
           ws,
         });
-        currentRoomCode = code;
+        session.currentRoomCode = code;
         sendSelf({ type: 'room:joined', clientId, room: serializeRoom(room) });
         broadcast(room, { type: 'room:state', room: serializeRoom(room) }, clientId);
-      } else if (type === 'room:update' && currentRoomCode) {
-        const room = rooms.get(currentRoomCode);
+        broadcastAllFriendsStates();
+      } else if (type === 'room:update' && session.currentRoomCode) {
+        const room = rooms.get(session.currentRoomCode);
         if (!room || room.hostId !== clientId) return;
         if (typeof msg.mapId === 'string') room.mapId = msg.mapId;
         if (typeof msg.difficulty === 'string') room.difficulty = msg.difficulty;
         broadcast(room, { type: 'room:state', room: serializeRoom(room) });
-      } else if (type === 'game:start' && currentRoomCode) {
-        const room = rooms.get(currentRoomCode);
+      } else if (type === 'game:start' && session.currentRoomCode) {
+        const room = rooms.get(session.currentRoomCode);
         if (!room || room.hostId !== clientId) return;
         room.status = 'playing';
         for (const p of room.players.values()) p.alive = true;
         broadcast(room, { type: 'game:started', room: serializeRoom(room) });
-      } else if (type === 'player:move' && currentRoomCode) {
-        const room = rooms.get(currentRoomCode);
+      } else if (type === 'player:move' && session.currentRoomCode) {
+        const room = rooms.get(session.currentRoomCode);
         const player = room?.players.get(clientId);
         if (!room || !player) return;
         if (typeof msg.x === 'number') player.x = msg.x;
@@ -212,8 +593,8 @@ async function startServer() {
           },
           clientId,
         );
-      } else if (type === 'player:caught' && currentRoomCode) {
-        const room = rooms.get(currentRoomCode);
+      } else if (type === 'player:caught' && session.currentRoomCode) {
+        const room = rooms.get(session.currentRoomCode);
         const player = room?.players.get(clientId);
         if (!room || !player) return;
         player.alive = false;
@@ -223,14 +604,15 @@ async function startServer() {
           clientId,
         );
       } else if (type === 'room:leave') {
-        removeFromCurrentRoom(clientId, currentRoomCode);
-        currentRoomCode = null;
+        removeFromCurrentRoom(session);
+        broadcastAllFriendsStates();
       }
     });
 
     ws.on('close', () => {
-      removeFromCurrentRoom(clientId, currentRoomCode);
-      currentRoomCode = null;
+      removeFromCurrentRoom(session);
+      onlineSessions.delete(clientId);
+      broadcastAllFriendsStates();
     });
   });
 

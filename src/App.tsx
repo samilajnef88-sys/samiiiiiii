@@ -5,63 +5,49 @@ import {
   Map as MapIcon,
   Users,
   Settings as SettingsIcon,
-  LogIn,
-  LogOut,
-  Shield,
+  UserPlus,
+  Bell,
 } from 'lucide-react';
-import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
   DEFAULT_SETTINGS,
   DIFFICULTY_CONFIGS,
   type CustomEnemy,
   type DifficultyLevel,
+  type FriendEntry,
+  type FriendRequestEntry,
   type GameMode,
   type GameOverSnapshot,
   type GameScreenState,
   type GameSettings,
   type HudSnapshot,
+  type LocalPlayerProfile,
   type MapId,
   type ModalId,
   type MultiplayerRoomState,
+  type RoomInviteNotice,
   type VictorySnapshot,
 } from './types/game';
-import { MAP_THEMES } from './game/maps';
+import { MAP_ORDER, MAP_THEMES } from './game/maps';
 import { FriendsHorrorEngine } from './game/engine';
 import {
   buildPresetEnemies,
   deleteEnemyFromDb,
-  getBestEscapeTime,
-  getBestSurvivalTime,
   loadClearedLevels,
   loadEnemiesFromDb,
   loadSavedSettings,
-  loadUnlockedLevels,
   saveClearedLevels,
   saveEnemyToDb,
   saveSettings,
-  saveUnlockedLevels,
-  setBestEscapeTime,
-  setBestSurvivalTime,
 } from './utils/enemyStorage';
-import {
-  auth,
-  checkUserIsAdmin,
-  deleteRemoteMonsterMeta,
-  listRemoteMonsters,
-  loadOrCreateUserProfile,
-  saveRemoteMonsterMeta,
-  saveUserLevelRecord,
-  saveUserPreferences,
-  signInWithGoogle,
-  signOutUser,
-  testConnection,
-} from './firebase/client';
+import { loadPlayerProfile, savePlayerProfile } from './utils/playerProfile';
 import { MultiplayerRoomClient } from './utils/multiplayerClient';
 import { GameHud } from './components/GameHud';
 import { EntityManagerModal } from './components/EntityManagerModal';
 import { MapSelectModal } from './components/MapSelectModal';
 import { MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
+import { PlayerAvatarSvg, PlayerProfileModal } from './components/PlayerProfileModal';
+import { FriendsModal } from './components/FriendsModal';
 import { GameOverModal, PauseModal, VictoryModal } from './components/StatusModals';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -79,9 +65,14 @@ const INITIAL_HUD: HudSnapshot = {
   pointerLocked: false,
   threatBlipAngles: [],
   keyBlips: [],
+  breakerBlips: [],
+  tapeBlip: null,
   doorBlip: null,
   keysCollected: 0,
   keysRequired: 0,
+  breakersFlipped: 0,
+  breakersRequired: 0,
+  tapeCollected: false,
   doorUnlocked: false,
   pickupToast: '',
   closeCalls: 0,
@@ -104,157 +95,111 @@ export default function App() {
   const [gameOverSnap, setGameOverSnap] = useState<GameOverSnapshot | null>(null);
   const [victorySnap, setVictorySnap] = useState<VictorySnapshot | null>(null);
 
-  // Level progression state (synced locally + Firestore when logged in)
-  const [unlockedLevels, setUnlockedLevels] = useState<MapId[]>(() => loadUnlockedLevels());
+  // Name-only Player Profile & Appearance (zero Google Sign-In!)
+  const [profile, setProfile] = useState<LocalPlayerProfile>(() => loadPlayerProfile());
+
+  // Level progression state (persisted locally)
   const [clearedLevels, setClearedLevels] = useState<MapId[]>(() => loadClearedLevels());
   const [escapeBestTimes, setEscapeBestTimes] = useState<Record<string, number>>({});
-  const [totalEscapes, setTotalEscapes] = useState(0);
 
-  // Firebase Auth state
-  const [user, setUser] = useState<User | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
-
-  // Multiplayer room state
+  // Multiplayer & Friends state
   const [mpConnected, setMpConnected] = useState(false);
   const [mpRoom, setMpRoom] = useState<MultiplayerRoomState | null>(null);
   const [mpLocalId, setMpLocalId] = useState<string | null>(null);
   const [mpError, setMpError] = useState<string | null>(null);
+  const [friends, setFriends] = useState<FriendEntry[]>([]);
+  const [incomingRequests, setIncomingRequests] = useState<FriendRequestEntry[]>([]);
+  const [outgoingRequests, setOutgoingRequests] = useState<FriendRequestEntry[]>([]);
+  const [onlinePlayers, setOnlinePlayers] = useState<FriendEntry[]>([]);
+  const [inviteNotice, setInviteNotice] = useState<RoomInviteNotice | null>(null);
 
-  // Refs so callbacks inside mounted WebGL engine always see latest state without remounting
+  // Refs for engine callbacks
   const modeRef = useRef(selectedMode);
   const mapRef = useRef(selectedMap);
   const enemiesRef = useRef(enemies);
   const screenRef = useRef(screenState);
   const modalRef = useRef(activeModal);
-  const userRef = useRef(user);
-  const isAdminRef = useRef(isAdmin);
-  const settingsRef = useRef(settings);
-  const unlockedRef = useRef(unlockedLevels);
+  const profileRef = useRef(profile);
   const clearedRef = useRef(clearedLevels);
-  const totalEscapesRef = useRef(totalEscapes);
 
   modeRef.current = selectedMode;
   mapRef.current = selectedMap;
   enemiesRef.current = enemies;
   screenRef.current = screenState;
   modalRef.current = activeModal;
-  userRef.current = user;
-  isAdminRef.current = isAdmin;
-  settingsRef.current = settings;
-  unlockedRef.current = unlockedLevels;
+  profileRef.current = profile;
   clearedRef.current = clearedLevels;
-  totalEscapesRef.current = totalEscapes;
 
-  // Startup Firestore connection probe
-  useEffect(() => {
-    void testConnection();
-  }, []);
-
-  // Load persisted custom enemies from IndexedDB on mount + sync remote soundNames metadata
+  // Load persisted custom enemies from IndexedDB on mount
   useEffect(() => {
     let active = true;
     loadEnemiesFromDb()
-      .then(async (list) => {
+      .then((list) => {
         if (!active) return;
-        let merged = list;
-        try {
-          const remote = await listRemoteMonsters();
-          if (remote.length > 0) {
-            const byId = new Map(remote.map((r) => [r.id, r]));
-            merged = list.map((item) => {
-              const r = byId.get(item.id);
-              if (!r) return item;
-              return {
-                ...item,
-                name: r.name,
-                archetype: r.archetype,
-                speedMultiplier: r.speedMultiplier,
-                soundPitch: r.soundPitch,
-                accentColor: r.accentColor,
-                soundNames: r.soundNames.length > 0 ? r.soundNames : item.soundNames,
-              };
-            });
-          }
-        } catch {
-          // Ignore if offline or unauthenticated
-        }
-        if (!active) return;
-        setEnemies(merged);
-        engineRef.current?.updateRoster(merged);
+        setEnemies(list);
+        engineRef.current?.updateRoster(list);
       })
       .catch(() => {
-        // Preset enemies are already loaded
+        // Preset enemies already loaded
       });
     return () => {
       active = false;
     };
   }, []);
 
-  // Firebase Auth listener + load cloud profile & records on sign-in
-  useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (nextUser) => {
-      setUser(nextUser);
-      if (!nextUser) {
-        setIsAdmin(false);
-        return;
-      }
-      void (async () => {
-        const adminStatus = await checkUserIsAdmin(nextUser);
-        setIsAdmin(adminStatus);
-        try {
-          const { profile, records } = await loadOrCreateUserProfile(nextUser, {
-            graphicsQuality: settingsRef.current.graphicsQuality,
-            difficulty: settingsRef.current.difficulty,
-          });
-
-          const mergedUnlocked = Array.from(
-            new Set<MapId>(['backrooms', ...unlockedRef.current, ...profile.unlockedLevels]),
-          );
-          const mergedCleared = Array.from(
-            new Set<MapId>([...clearedRef.current, ...profile.clearedLevels]),
-          );
-          setUnlockedLevels(mergedUnlocked);
-          saveUnlockedLevels(mergedUnlocked);
-          setClearedLevels(mergedCleared);
-          saveClearedLevels(mergedCleared);
-          setTotalEscapes(Math.max(totalEscapesRef.current, profile.totalEscapes));
-
-          const escTimes: Record<string, number> = {};
-          for (const [mapId, rec] of Object.entries(records)) {
-            if (rec.bestEscapeSec > 0) {
-              const localBest = getBestEscapeTime(mapId);
-              const best = localBest > 0 ? Math.min(localBest, rec.bestEscapeSec) : rec.bestEscapeSec;
-              setBestEscapeTime(mapId, best);
-              escTimes[mapId] = best;
-            }
-            if (rec.bestSurvivalSec > 0) {
-              const localSurv = getBestSurvivalTime(mapId);
-              if (rec.bestSurvivalSec > localSurv) {
-                setBestSurvivalTime(mapId, rec.bestSurvivalSec);
-              }
-            }
-          }
-          setEscapeBestTimes(escTimes);
-
-          setSettings((prev) => {
-            const next: GameSettings = {
-              ...prev,
-              graphicsQuality: profile.graphicsQuality || prev.graphicsQuality,
-              difficulty: profile.difficulty || prev.difficulty,
-            };
-            saveSettings(next);
-            engineRef.current?.updateSettings(next);
-            return next;
-          });
-        } catch (err) {
-          console.error('Could not sync cloud profile:', err);
+  // Connect live WebSocket relay on mount for Friends presence & room invites
+  const ensureMpClient = useCallback(() => {
+    if (mpClientRef.current) return mpClientRef.current;
+    const client = new MultiplayerRoomClient({
+      onStatusChange: (connected) => setMpConnected(connected),
+      onRoomUpdate: (room, localId) => {
+        setMpRoom(room);
+        setMpLocalId(localId);
+        if (room) {
+          engineRef.current?.syncRemotePlayers(room.players, localId);
+        } else {
+          engineRef.current?.syncRemotePlayers([], null);
         }
-      })();
+      },
+      onGameStarted: (room) => {
+        setMpRoom(room);
+        setSelectedMap(room.mapId);
+        setSelectedMode('multiplayer');
+        setActiveModal('none');
+        setSettings((prev) => {
+          const next = { ...prev, difficulty: room.difficulty };
+          saveSettings(next);
+          engineRef.current?.updateSettings(next);
+          return next;
+        });
+        setGameOverSnap(null);
+        setVictorySnap(null);
+        engineRef.current?.startRun('multiplayer', room.mapId);
+        setScreenState('playing');
+      },
+      onFriendsUpdate: (state) => {
+        setFriends(state.friends);
+        setIncomingRequests(state.incomingRequests);
+        setOutgoingRequests(state.outgoingRequests);
+        setOnlinePlayers(state.onlinePlayers);
+      },
+      onRoomInvite: (invite) => {
+        setInviteNotice(invite);
+      },
+      onError: (msg) => setMpError(msg),
     });
-    return () => unsub();
+    mpClientRef.current = client;
+    client.connect(profileRef.current);
+    return client;
   }, []);
+
+  useEffect(() => {
+    ensureMpClient();
+    return () => {
+      mpClientRef.current?.dispose();
+      mpClientRef.current = null;
+    };
+  }, [ensureMpClient]);
 
   // Initialize Three.js engine once
   useEffect(() => {
@@ -271,50 +216,17 @@ export default function App() {
         onGameOver: (snap) => {
           setGameOverSnap(snap);
           setScreenState('gameover');
-          const activeUser = userRef.current;
-          if (activeUser) {
-            void saveUserLevelRecord(activeUser, snap.mapId, {
-              bestEscapeSec: getBestEscapeTime(snap.mapId),
-              bestSurvivalSec: snap.bestSeconds,
-              cleared: clearedRef.current.includes(snap.mapId),
-            }).catch(() => {});
-          }
         },
         onVictory: (snap) => {
           setVictorySnap(snap);
           setScreenState('victory');
-
           const nextCleared = Array.from(new Set<MapId>([...clearedRef.current, snap.mapId]));
-          const nextUnlocked = snap.nextMapId
-            ? Array.from(new Set<MapId>([...unlockedRef.current, snap.nextMapId]))
-            : unlockedRef.current;
-          const nextEscapes = totalEscapesRef.current + 1;
-
           setClearedLevels(nextCleared);
           saveClearedLevels(nextCleared);
-          setUnlockedLevels(nextUnlocked);
-          saveUnlockedLevels(nextUnlocked);
-          setTotalEscapes(nextEscapes);
           setEscapeBestTimes((prev) => ({
             ...prev,
             [snap.mapId]: snap.bestEscapeSeconds,
           }));
-
-          const activeUser = userRef.current;
-          if (activeUser) {
-            void saveUserLevelRecord(activeUser, snap.mapId, {
-              bestEscapeSec: snap.bestEscapeSeconds,
-              bestSurvivalSec: getBestSurvivalTime(snap.mapId),
-              cleared: true,
-            }).catch(() => {});
-            void saveUserPreferences(activeUser, {
-              graphicsQuality: settingsRef.current.graphicsQuality,
-              difficulty: settingsRef.current.difficulty,
-              unlockedLevels: nextUnlocked,
-              clearedLevels: nextCleared,
-              totalEscapes: nextEscapes,
-            }).catch(() => {});
-          }
         },
         onPointerLockChange: (locked) => {
           setHud((prev) => (prev.pointerLocked === locked ? prev : { ...prev, pointerLocked: locked }));
@@ -373,72 +285,15 @@ export default function App() {
     return () => window.removeEventListener('keydown', syncPauseKey);
   });
 
-  useEffect(() => {
-    return () => {
-      mpClientRef.current?.dispose();
-      mpClientRef.current = null;
-    };
-  }, []);
-
-  const handleGoogleSignIn = useCallback(async () => {
-    setAuthBusy(true);
-    setAuthError(null);
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Sign-in cancelled or failed.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError('Could not complete Google sign-in.');
-      }
-    } finally {
-      setAuthBusy(false);
-    }
-  }, []);
-
-  const handleGoogleSignOut = useCallback(async () => {
-    setAuthBusy(true);
-    try {
-      await signOutUser();
-    } finally {
-      setAuthBusy(false);
-    }
-  }, []);
-
-  const ensureMpClient = useCallback(() => {
-    if (mpClientRef.current) return mpClientRef.current;
-    const client = new MultiplayerRoomClient({
-      onStatusChange: (connected) => setMpConnected(connected),
-      onRoomUpdate: (room, localId) => {
-        setMpRoom(room);
-        setMpLocalId(localId);
-        if (room) {
-          engineRef.current?.syncRemotePlayers(room.players, localId);
-        } else {
-          engineRef.current?.syncRemotePlayers([], null);
-        }
-      },
-      onGameStarted: (room) => {
-        setMpRoom(room);
-        setSelectedMap(room.mapId);
-        setSelectedMode('multiplayer');
-        setActiveModal('none');
-        setSettings((prev) => {
-          const next = { ...prev, difficulty: room.difficulty };
-          saveSettings(next);
-          engineRef.current?.updateSettings(next);
-          return next;
-        });
-        setGameOverSnap(null);
-        setVictorySnap(null);
-        engineRef.current?.startRun('multiplayer', room.mapId);
-        setScreenState('playing');
-      },
-      onError: (msg) => setMpError(msg),
-    });
-    mpClientRef.current = client;
-    client.connect();
-    return client;
-  }, []);
+  const handleSaveProfile = useCallback(
+    (next: LocalPlayerProfile) => {
+      const saved = savePlayerProfile(next);
+      setProfile(saved);
+      profileRef.current = saved;
+      ensureMpClient().sendHello(saved);
+    },
+    [ensureMpClient],
+  );
 
   const startSinglePlayer = useCallback((mode: GameMode, overrideMapId?: MapId) => {
     const targetMap = overrideMapId ?? mapRef.current;
@@ -457,20 +312,6 @@ export default function App() {
     setSettings(next);
     saveSettings(next);
     engineRef.current?.updateSettings(next);
-    const activeUser = userRef.current;
-    if (
-      activeUser &&
-      (next.graphicsQuality !== settingsRef.current.graphicsQuality ||
-        next.difficulty !== settingsRef.current.difficulty)
-    ) {
-      void saveUserPreferences(activeUser, {
-        graphicsQuality: next.graphicsQuality,
-        difficulty: next.difficulty,
-        unlockedLevels: unlockedRef.current,
-        clearedLevels: clearedRef.current,
-        totalEscapes: totalEscapesRef.current,
-      }).catch(() => {});
-    }
   }, []);
 
   const handleMapSelect = useCallback((mapId: MapId) => {
@@ -485,13 +326,9 @@ export default function App() {
     [handleSettingsChange, settings],
   );
 
+  // Open to ALL players — zero admin restriction!
   const handleSaveEnemy = useCallback(async (enemy: CustomEnemy) => {
-    if (!isAdminRef.current) return;
     await saveEnemyToDb(enemy);
-    const activeUser = userRef.current;
-    if (activeUser) {
-      void saveRemoteMonsterMeta(activeUser, enemy).catch(() => {});
-    }
     setEnemies((prev) => {
       const idx = prev.findIndex((e) => e.id === enemy.id);
       const next = idx >= 0 ? prev.map((e, i) => (i === idx ? enemy : e)) : [...prev, enemy];
@@ -501,11 +338,7 @@ export default function App() {
   }, []);
 
   const handleDeleteEnemy = useCallback(async (id: string) => {
-    if (!isAdminRef.current) return;
     await deleteEnemyFromDb(id);
-    if (userRef.current) {
-      void deleteRemoteMonsterMeta(id).catch(() => {});
-    }
     setEnemies((prev) => {
       const next = prev.filter((e) => e.id !== id);
       engineRef.current?.updateRoster(next);
@@ -536,14 +369,55 @@ export default function App() {
     setScreenState('title');
   }, []);
 
+  const handleJoinRoomCode = useCallback(
+    (code: string) => {
+      setMpError(null);
+      ensureMpClient().joinRoom(code, profileRef.current.name, profileRef.current);
+      setInviteNotice(null);
+      setActiveModal('multiplayer');
+    },
+    [ensureMpClient],
+  );
+
   const enabledCustomCount = enemies.filter((e) => e.enabled).length;
   const activeMapMeta = MAP_THEMES[selectedMap];
   const diffMeta = DIFFICULTY_CONFIGS[settings.difficulty];
+  const onlineFriendsCount = friends.filter((f) => f.online).length;
+  const pendingReqCount = incomingRequests.length;
 
   return (
     <div className="relative w-full h-full overflow-hidden bg-[#090a0c]">
-      {/* Dedicated isolated WebGL canvas mount — React HUD never tears this down */}
+      {/* Dedicated isolated WebGL canvas mount */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full z-0" />
+
+      {/* Live Room Invite Toast */}
+      {inviteNotice && (
+        <div className="fixed top-20 right-6 z-50 w-72 bg-[#11151d] border border-[#d92632]/70 p-3.5 shadow-2xl flex flex-col gap-2">
+          <div className="flex items-center justify-between text-xs text-[#ffe184] font-semibold">
+            <span className="flex items-center gap-1.5">
+              <Bell className="w-3.5 h-3.5" /> Room Invite
+            </span>
+            <button
+              type="button"
+              onClick={() => setInviteNotice(null)}
+              className="text-[#9096a0] hover:text-white cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+          <p className="text-xs text-[#e8e6e1]">
+            <span className="font-semibold">{inviteNotice.fromName}</span> invited you to{' '}
+            <span className="text-[#ff9aa0]">{MAP_THEMES[inviteNotice.mapId]?.shortName || inviteNotice.mapId}</span> ({inviteNotice.roomCode}).
+          </p>
+          <button
+            type="button"
+            onClick={() => handleJoinRoomCode(inviteNotice.roomCode)}
+            className="py-1.5 px-3 bg-[#d92632] hover:bg-[#f0323f] text-white text-xs font-semibold cursor-pointer"
+          >
+            Join Room
+          </button>
+        </div>
+      )}
 
       {/* TITLE SCREEN OVERLAY */}
       {screenState === 'title' && (
@@ -557,64 +431,57 @@ export default function App() {
           />
           <div className="fixed inset-0 vhs-scanlines opacity-24 pointer-events-none" />
 
-          {/* Top-Right Account Bar (Google Sign-In + Admin indicator) */}
-          <div className="fixed top-5 right-6 z-20 flex flex-col items-end gap-1.5 pointer-events-auto">
-            {user ? (
-              <div className="flex items-center gap-2.5 px-3 py-1.5 bg-[#101318]/90 border border-[#e8e6e1]/18">
-                {user.photoURL ? (
-                  <img
-                    src={user.photoURL}
-                    alt={user.displayName || 'Account'}
-                    className="w-6 h-6 object-cover border border-[#e8e6e1]/20"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <div className="w-6 h-6 bg-[#d92632] flex items-center justify-center text-[11px] font-bold text-white">
-                    {(user.displayName || user.email || 'U')[0].toUpperCase()}
-                  </div>
-                )}
-                <div className="flex flex-col leading-tight">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-xs font-medium text-[#e8e6e1] max-w-[130px] truncate">
-                      {user.displayName || user.email}
-                    </span>
-                    {isAdmin && (
-                      <span
-                        data-testid="admin-badge"
-                        className="flex items-center gap-0.5 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider bg-[#d92632]/25 border border-[#d92632]/60 text-[#ff9aa0]"
-                      >
-                        <Shield className="w-2.5 h-2.5" /> Admin
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-[10px] font-mono text-[#8e95a0]">
-                    {clearedLevels.length}/8 Escaped
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleSignOut()}
-                  disabled={authBusy}
-                  aria-label="Sign out"
-                  title="Sign out"
-                  className="ml-1 w-7 h-7 flex items-center justify-center text-[#9ba1ab] hover:text-white hover:bg-[#232833] cursor-pointer"
+          {/* Top-Right Name & Appearance Bar + Friends Button (NO Google Sign-In!) */}
+          <div className="fixed top-5 right-6 z-20 flex items-center gap-2 pointer-events-auto">
+            <button
+              type="button"
+              data-testid="friends-btn"
+              onClick={() => {
+                setMpError(null);
+                ensureMpClient();
+                setActiveModal('friends');
+              }}
+              className="relative flex items-center gap-2 px-3 py-2 bg-[#12161c]/90 border border-[#e8e6e1]/22 hover:border-[#e8e6e1]/55 text-xs font-medium text-[#e8e6e1] cursor-pointer"
+            >
+              <UserPlus className="w-3.5 h-3.5 text-[#5dff9f]" />
+              <span>Friends</span>
+              {(pendingReqCount > 0 || onlineFriendsCount > 0) && (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                    pendingReqCount > 0
+                      ? 'bg-[#d92632] text-white'
+                      : 'bg-[#1f2936] text-[#7dffb3]'
+                  }`}
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                </button>
+                  {pendingReqCount > 0 ? pendingReqCount : onlineFriendsCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="profile-btn"
+              onClick={() => setActiveModal('profile')}
+              className="flex items-center gap-2.5 px-3 py-1.5 bg-[#101318]/92 border border-[#e8e6e1]/22 hover:border-[#d92632] transition-colors cursor-pointer"
+            >
+              <div className="w-7 h-7 bg-[#0a0c10] border border-[#e8e6e1]/15 flex items-center justify-center overflow-hidden">
+                <PlayerAvatarSvg
+                  suitColor={profile.appearance.suitColor}
+                  visorColor={profile.appearance.visorColor}
+                  style={profile.appearance.style}
+                  accessory={profile.appearance.accessory}
+                  size={26}
+                />
               </div>
-            ) : (
-              <button
-                type="button"
-                data-testid="google-signin-btn"
-                onClick={() => void handleGoogleSignIn()}
-                disabled={authBusy}
-                className="flex items-center gap-2 px-3.5 py-2 bg-[#12161c]/90 border border-[#e8e6e1]/24 hover:border-[#e8e6e1]/55 text-xs font-medium text-[#e8e6e1] transition-colors cursor-pointer"
-              >
-                <LogIn className="w-3.5 h-3.5 text-[#d92632]" />
-                <span>{authBusy ? 'Signing in...' : 'Sign in with Google'}</span>
-              </button>
-            )}
-            {authError && <span className="text-[11px] text-[#ff6b72]">{authError}</span>}
+              <div className="flex flex-col items-start leading-tight">
+                <span className="text-xs font-semibold text-[#e8e6e1] max-w-[130px] truncate">
+                  {profile.name}
+                </span>
+                <span className="text-[10px] font-mono text-[#9096a0]">
+                  {profile.friendCode} · {clearedLevels.length}/{MAP_ORDER.length}
+                </span>
+              </div>
+            </button>
           </div>
 
           {/* Main Asymmetric Left Lockup */}
@@ -655,7 +522,7 @@ export default function App() {
             </svg>
 
             <p className="text-sm text-[#b8bcc4] max-w-md leading-relaxed mb-7">
-              Collect the keys, unlock the Escape Door, and outrun custom monsters across Backrooms, Dreamcore, and Found Footage levels.
+              Collect the keys, flip the power breakers, grab bonus VHS tapes, and outrun custom monsters across 12 Backrooms, Dreamcore, and Found Footage maps.
             </p>
 
             {/* Compact Game Mode Selector */}
@@ -710,7 +577,7 @@ export default function App() {
                   className="flex items-center gap-2 py-2.5 px-3 bg-[#12161c]/88 border border-[#e8e6e1]/16 hover:border-[#e8e6e1]/45 text-xs font-medium text-[#e8e6e1] transition-colors cursor-pointer whitespace-nowrap"
                 >
                   <MapIcon className="w-3.5 h-3.5 text-[#9096a0]" />
-                  <span>Maps (8)</span>
+                  <span>Maps ({MAP_ORDER.length})</span>
                 </button>
                 <button
                   type="button"
@@ -813,9 +680,6 @@ export default function App() {
       {activeModal === 'entities' && (
         <EntityManagerModal
           enemies={enemies}
-          isAdmin={isAdmin}
-          userEmail={user?.email ?? null}
-          onRequestSignIn={() => void handleGoogleSignIn()}
           onSaveEnemy={handleSaveEnemy}
           onDeleteEnemy={handleDeleteEnemy}
           onToggleEnemy={handleToggleEnemy}
@@ -827,18 +691,53 @@ export default function App() {
         <MapSelectModal
           selectedMap={selectedMap}
           selectedDifficulty={settings.difficulty}
-          unlockedLevels={unlockedLevels}
           clearedLevels={clearedLevels}
           escapeBestTimes={escapeBestTimes}
-          isAdmin={isAdmin}
           onSelectMap={handleMapSelect}
           onSelectDifficulty={handleDifficultySelect}
           onClose={() => setActiveModal('none')}
         />
       )}
 
+      {activeModal === 'profile' && (
+        <PlayerProfileModal
+          profile={profile}
+          onSaveProfile={handleSaveProfile}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
+      {activeModal === 'friends' && (
+        <FriendsModal
+          profile={profile}
+          connected={mpConnected}
+          room={mpRoom}
+          friends={friends}
+          incomingRequests={incomingRequests}
+          outgoingRequests={outgoingRequests}
+          onlinePlayers={onlinePlayers}
+          error={mpError}
+          onAddFriend={(query) => {
+            setMpError(null);
+            ensureMpClient().sendFriendRequest(query);
+          }}
+          onRespondRequest={(reqId, accept) => {
+            ensureMpClient().respondFriendRequest(reqId, accept);
+          }}
+          onRemoveFriend={(pid) => {
+            ensureMpClient().removeFriend(pid);
+          }}
+          onInviteFriend={(pid) => {
+            ensureMpClient().inviteFriend(pid);
+          }}
+          onJoinFriendRoom={handleJoinRoomCode}
+          onClose={() => setActiveModal('none')}
+        />
+      )}
+
       {activeModal === 'multiplayer' && (
         <MultiplayerModal
+          profile={profile}
           connected={mpConnected}
           room={mpRoom}
           localId={mpLocalId}
@@ -847,8 +746,11 @@ export default function App() {
           error={mpError}
           onCreateRoom={(name) => {
             setMpError(null);
+            const updated = savePlayerProfile({ ...profileRef.current, name });
+            setProfile(updated);
+            profileRef.current = updated;
             ensureMpClient().createRoom(
-              name,
+              updated.name,
               selectedMap,
               settings.difficulty,
               enemies.slice(0, 6).map((e) => ({
@@ -857,11 +759,15 @@ export default function App() {
                 archetype: e.archetype,
                 accentColor: e.accentColor,
               })),
+              updated,
             );
           }}
           onJoinRoom={(code, name) => {
             setMpError(null);
-            ensureMpClient().joinRoom(code, name);
+            const updated = savePlayerProfile({ ...profileRef.current, name });
+            setProfile(updated);
+            profileRef.current = updated;
+            ensureMpClient().joinRoom(code, updated.name, updated);
           }}
           onLeaveRoom={() => {
             mpClientRef.current?.leaveRoom();
@@ -873,6 +779,7 @@ export default function App() {
           onStartMatch={() => {
             ensureMpClient().startGame();
           }}
+          onOpenFriends={() => setActiveModal('friends')}
           onClose={() => setActiveModal('none')}
         />
       )}

@@ -1,4 +1,4 @@
-import { X, Check, Lock, Trophy } from 'lucide-react';
+import { X, Check, Trophy } from 'lucide-react';
 import { DIFFICULTY_CONFIGS, type DifficultyLevel, type MapId } from '../types/game';
 import { MAP_ORDER, MAP_THEMES } from '../game/maps';
 import { getBestEscapeTime, getBestSurvivalTime } from '../utils/enemyStorage';
@@ -7,10 +7,8 @@ import { formatSurvivalTime } from '../game/rules';
 interface MapSelectModalProps {
   selectedMap: MapId;
   selectedDifficulty: DifficultyLevel;
-  unlockedLevels: MapId[];
   clearedLevels: MapId[];
   escapeBestTimes?: Record<string, number>;
-  isAdmin: boolean;
   onSelectMap: (mapId: MapId) => void;
   onSelectDifficulty: (diff: DifficultyLevel) => void;
   onClose: () => void;
@@ -19,10 +17,8 @@ interface MapSelectModalProps {
 export function MapSelectModal({
   selectedMap,
   selectedDifficulty,
-  unlockedLevels,
   clearedLevels,
   escapeBestTimes,
-  isAdmin,
   onSelectMap,
   onSelectDifficulty,
   onClose,
@@ -55,12 +51,11 @@ export function MapSelectModal({
         </div>
 
         <div className="flex-1 overflow-y-auto horror-scroll p-6 flex flex-col gap-6">
-          {/* Maps Grid (8 Levels) */}
+          {/* Maps Grid (12 Levels) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {MAP_ORDER.map((id) => {
               const meta = MAP_THEMES[id];
               const isSelected = selectedMap === id;
-              const isUnlocked = isAdmin || id === 'backrooms' || unlockedLevels.includes(id);
               const isCleared = clearedLevels.includes(id);
               const bestEsc = escapeBestTimes?.[id] ?? getBestEscapeTime(id);
               const bestSurv = getBestSurvivalTime(id);
@@ -69,16 +64,11 @@ export function MapSelectModal({
                 <button
                   key={id}
                   type="button"
-                  disabled={!isUnlocked}
-                  onClick={() => {
-                    if (isUnlocked) onSelectMap(id);
-                  }}
-                  className={`text-left border transition-colors flex flex-col overflow-hidden ${
-                    !isUnlocked
-                      ? 'border-[#e8e6e1]/10 bg-[#0c0e12] opacity-60 cursor-not-allowed'
-                      : isSelected
-                        ? 'border-[#d92632] bg-[#181c23] cursor-pointer'
-                        : 'border-[#e8e6e1]/14 bg-[#12161c] hover:border-[#e8e6e1]/40 cursor-pointer'
+                  onClick={() => onSelectMap(id)}
+                  className={`text-left border transition-colors flex flex-col overflow-hidden cursor-pointer ${
+                    isSelected
+                      ? 'border-[#d92632] bg-[#181c23]'
+                      : 'border-[#e8e6e1]/14 bg-[#12161c] hover:border-[#e8e6e1]/40'
                   }`}
                 >
                   {/* Atmospheric geometric blueprint preview */}
@@ -150,17 +140,44 @@ export function MapSelectModal({
                           <path d="M94 58 v-32 h-14" fill="none" stroke={meta.accentHex} strokeWidth="3" />
                         </>
                       )}
+                      {id === 'arcade' && (
+                        <>
+                          {[20, 44, 68, 92].map((x) => (
+                            <rect key={x} x={x} y="16" width="10" height="14" rx="1" fill={meta.accentHex} />
+                          ))}
+                          <circle cx="60" cy="44" r="7" fill="none" stroke={meta.accentHex} strokeWidth="2.5" />
+                        </>
+                      )}
+                      {id === 'subway' && (
+                        <>
+                          <line x1="8" y1="22" x2="112" y2="22" stroke={meta.accentHex} strokeWidth="2.5" />
+                          <line x1="8" y1="42" x2="112" y2="42" stroke={meta.accentHex} strokeWidth="2.5" />
+                          {[26, 56, 86].map((x) => (
+                            <rect key={x} x={x} y="28" width="8" height="8" fill={meta.accentHex} />
+                          ))}
+                        </>
+                      )}
+                      {id === 'library' && (
+                        <>
+                          {[20, 38, 56, 74, 92].map((x) => (
+                            <rect key={x} x={x} y="14" width="6" height="36" fill={meta.accentHex} opacity="0.8" />
+                          ))}
+                        </>
+                      )}
+                      {id === 'bunker' && (
+                        <>
+                          <rect x="24" y="16" width="20" height="32" fill="none" stroke={meta.accentHex} strokeWidth="2" />
+                          <rect x="76" y="16" width="20" height="32" fill="none" stroke={meta.accentHex} strokeWidth="2" />
+                          <line x1="44" y1="32" x2="76" y2="32" stroke={meta.accentHex} strokeWidth="2.5" />
+                        </>
+                      )}
                     </svg>
 
                     <span className="absolute top-2 left-2.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/65 border border-[#e8e6e1]/15 text-[#e8e6e1]">
                       L{meta.levelNumber} · {meta.collectionTag}
                     </span>
 
-                    {!isUnlocked ? (
-                      <div className="absolute top-2 right-2 w-6 h-6 bg-black/75 border border-[#e8e6e1]/20 flex items-center justify-center text-[#9096a0]">
-                        <Lock className="w-3.5 h-3.5" />
-                      </div>
-                    ) : isSelected ? (
+                    {isSelected ? (
                       <div className="absolute top-2 right-2 w-6 h-6 bg-[#d92632] flex items-center justify-center text-white">
                         <Check className="w-3.5 h-3.5" />
                       </div>
@@ -179,13 +196,11 @@ export function MapSelectModal({
                     <div className="text-sm font-semibold text-[#e8e6e1] leading-snug">{meta.shortName}</div>
                     <p className="text-[11px] text-[#9096a0] leading-relaxed line-clamp-2">{meta.subtitle}</p>
                     <div className="text-[11px] font-mono tabular-nums text-[#b5bac3] pt-1.5 mt-auto">
-                      {!isUnlocked
-                        ? `Clear L${meta.levelNumber - 1} to unlock`
-                        : bestEsc > 0
-                          ? `Escape ${formatSurvivalTime(bestEsc)}`
-                          : bestSurv > 0
-                            ? `Best ${formatSurvivalTime(bestSurv)}`
-                            : 'Not cleared yet'}
+                      {bestEsc > 0
+                        ? `Escape ${formatSurvivalTime(bestEsc)}`
+                        : bestSurv > 0
+                          ? `Best ${formatSurvivalTime(bestSurv)}`
+                          : 'Keys + Breakers + Tape'}
                     </div>
                   </div>
                 </button>

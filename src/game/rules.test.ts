@@ -15,11 +15,11 @@ import {
 } from './rules';
 import { DIFFICULTY_CONFIGS } from '../types/game';
 
-test('all eight maps parse cleanly, have open player spawns, reachable keys, escape doors, and enemy spawns', () => {
-  assert.equal(MAP_ORDER.length, 8, 'expected 8 levels including backrooms and dreamcore');
+test('all twelve maps parse cleanly, have open player spawns, reachable keys, breakers, tapes, escape doors, and enemy spawns', () => {
+  assert.equal(MAP_ORDER.length, 12, 'expected 12 levels including Backrooms, Dreamcore, Arcade, Subway, Library, and Bunker');
   for (const mapId of MAP_ORDER) {
     const grid = parseMapGrid(mapId);
-    assert.ok(grid.width >= 18 && grid.height >= 18, `${mapId} dimensions valid`);
+    assert.ok(grid.width >= 18 && grid.height >= 16, `${mapId} dimensions valid`);
     assert.equal(
       isSolidCell(grid, grid.spawnTile.col, grid.spawnTile.row),
       false,
@@ -27,6 +27,8 @@ test('all eight maps parse cleanly, have open player spawns, reachable keys, esc
     );
     assert.ok(grid.enemySpawns.length >= 4, `${mapId} has at least 4 enemy spawns`);
     assert.ok(grid.keyTiles.length >= 3, `${mapId} has at least 3 collectible keys`);
+    assert.ok(grid.breakerTiles.length >= 2, `${mapId} has at least 2 power breakers`);
+    assert.ok(grid.tapeTile !== null, `${mapId} has a bonus signal tape`);
     assert.equal(
       isSolidCell(grid, grid.doorTile.col, grid.doorTile.row),
       false,
@@ -36,6 +38,15 @@ test('all eight maps parse cleanly, have open player spawns, reachable keys, esc
       assert.equal(isSolidCell(grid, kt.col, kt.row), false, `${mapId} key tile must be open`);
       const kPath = findGridPath(grid, grid.spawnTile, kt);
       assert.ok(kPath.length > 0, `${mapId} key (${kt.col},${kt.row}) must be reachable`);
+    }
+    for (const bt of grid.breakerTiles) {
+      assert.equal(isSolidCell(grid, bt.col, bt.row), false, `${mapId} breaker tile must be open`);
+      const bPath = findGridPath(grid, grid.spawnTile, bt);
+      assert.ok(bPath.length > 0, `${mapId} breaker (${bt.col},${bt.row}) must be reachable`);
+    }
+    if (grid.tapeTile) {
+      assert.equal(isSolidCell(grid, grid.tapeTile.col, grid.tapeTile.row), false, `${mapId} tape tile must be open`);
+      assert.ok(findGridPath(grid, grid.spawnTile, grid.tapeTile).length > 0, `${mapId} tape must be reachable`);
     }
     const dPath = findGridPath(grid, grid.spawnTile, grid.doorTile);
     assert.ok(dPath.length > 0, `${mapId} escape door must be reachable`);

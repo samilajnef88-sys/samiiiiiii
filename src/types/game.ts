@@ -16,9 +16,67 @@ export type MapId =
   | 'supermarket'
   | 'parking'
   | 'hospital'
-  | 'maze';
+  | 'maze'
+  | 'arcade'
+  | 'subway'
+  | 'library'
+  | 'bunker';
 
-export type ModalId = 'none' | 'entities' | 'maps' | 'multiplayer' | 'settings';
+export type ModalId = 'none' | 'entities' | 'maps' | 'multiplayer' | 'settings' | 'profile' | 'friends';
+
+export type FootstepSurface = 'carpet' | 'water_tile' | 'marble' | 'wood' | 'concrete';
+
+export type PlayerStyleId = 'survivor' | 'hoodie' | 'hazmat' | 'scout';
+export type PlayerAccessoryId = 'none' | 'headset' | 'backpack' | 'halo';
+
+export interface PlayerAppearance {
+  suitColor: string;
+  visorColor: string;
+  style: PlayerStyleId;
+  accessory: PlayerAccessoryId;
+}
+
+export interface LocalPlayerProfile {
+  playerId: string;
+  name: string;
+  friendCode: string;
+  appearance: PlayerAppearance;
+}
+
+export const DEFAULT_APPEARANCE: PlayerAppearance = {
+  suitColor: '#3b6ea5',
+  visorColor: '#ffe8a8',
+  style: 'survivor',
+  accessory: 'backpack',
+};
+
+export interface FriendEntry {
+  playerId: string;
+  name: string;
+  friendCode: string;
+  appearance: PlayerAppearance;
+  online: boolean;
+  inRoomCode?: string | null;
+}
+
+export interface FriendRequestEntry {
+  id: string;
+  fromId: string;
+  fromName: string;
+  fromCode: string;
+  fromAppearance: PlayerAppearance;
+  toId: string;
+  toName: string;
+  toCode: string;
+  createdAt: number;
+}
+
+export interface RoomInviteNotice {
+  id: string;
+  fromName: string;
+  roomCode: string;
+  mapId: MapId;
+}
 
 export interface EnemySoundClip {
   id: string;
@@ -33,7 +91,7 @@ export interface CustomEnemy {
   name: string;
   /** Square cropped data URL (PNG/WEBP preserving alpha transparency). */
   imageDataUrl: string;
-  /** Original uncropped image data URL so admin can re-crop later. */
+  /** Original uncropped image data URL so player can re-crop later. */
   originalImageDataUrl?: string;
   /** Normalized crop settings (0 = top/left, 0.5 = center, 1 = bottom/right). */
   cropFocusX: number;
@@ -53,9 +111,9 @@ export interface CustomEnemy {
   soundPitch: number;
   /** Multiple custom uploaded audio clips spoken randomly while chasing. */
   soundClips?: EnemySoundClip[];
-  /** Display names synced to Firestore metadata (without large audio blobs). */
+  /** Display names metadata. */
   soundNames?: string[];
-  /** Average seconds between random spoken chase clips (2.5 - 10). */
+  /** Average seconds between random spoken chase clips (2.0 - 10). */
   soundIntervalSec?: number;
   createdAt: number;
   updatedAt: number;
@@ -124,7 +182,7 @@ export const DIFFICULTY_CONFIGS: Record<DifficultyLevel, DifficultyConfig> = {
 export const DEFAULT_SETTINGS: GameSettings = {
   mouseSensitivity: 1.0,
   fov: 78,
-  masterVolume: 0.72,
+  masterVolume: 0.78,
   muted: false,
   glitchIntensity: 0.85,
   invertY: false,
@@ -143,6 +201,9 @@ export interface GameOverSnapshot {
   closeCalls: number;
   keysCollected: number;
   keysRequired: number;
+  breakersFlipped: number;
+  breakersRequired: number;
+  tapeCollected: boolean;
   killerName: string;
   killerImageDataUrl: string;
   killerArchetype: EnemyArchetype;
@@ -157,6 +218,9 @@ export interface VictorySnapshot {
   levelNumber: number;
   keysCollected: number;
   keysRequired: number;
+  breakersFlipped: number;
+  breakersRequired: number;
+  tapeCollected: boolean;
   closeCalls: number;
   difficulty: DifficultyLevel;
   isNewRecord: boolean;
@@ -183,9 +247,14 @@ export interface HudSnapshot {
   pointerLocked: boolean;
   threatBlipAngles: RadarBlip[];
   keyBlips: RadarBlip[];
+  breakerBlips: RadarBlip[];
+  tapeBlip: RadarBlip | null;
   doorBlip: RadarBlip | null;
   keysCollected: number;
   keysRequired: number;
+  breakersFlipped: number;
+  breakersRequired: number;
+  tapeCollected: boolean;
   doorUnlocked: boolean;
   pickupToast: string;
   closeCalls: number;
@@ -202,6 +271,7 @@ export interface MapThemeMeta {
   subtitle: string;
   locationCode: string;
   keyItemName: string;
+  surface: FootstepSurface;
   fogHex: number;
   fogCss: string;
   fogDensity: number;
@@ -215,12 +285,25 @@ export interface MapThemeMeta {
   accentHex: string;
   flashlightIntensity: number;
   flashlightColor: number;
-  ambientTone: 'fluorescent' | 'sodium' | 'emergency' | 'clinical' | 'void' | 'backrooms' | 'poolrooms' | 'dreamcore';
+  ambientTone:
+    | 'fluorescent'
+    | 'sodium'
+    | 'emergency'
+    | 'clinical'
+    | 'void'
+    | 'backrooms'
+    | 'poolrooms'
+    | 'dreamcore'
+    | 'neon'
+    | 'subway'
+    | 'library'
+    | 'bunker';
   previewGradient: string;
 }
 
 export interface MultiplayerPlayerState {
   id: string;
+  playerId?: string;
   name: string;
   x: number;
   y: number;
@@ -228,6 +311,7 @@ export interface MultiplayerPlayerState {
   yaw: number;
   alive: boolean;
   color: string;
+  appearance?: PlayerAppearance;
 }
 
 export interface MultiplayerRoomState {
@@ -249,7 +333,9 @@ export interface ServerToClientMessage {
     | 'player:moved'
     | 'player:left'
     | 'player:caught'
-    | 'game:started';
+    | 'game:started'
+    | 'friends:state'
+    | 'friend:invite';
   clientId?: string;
   room?: MultiplayerRoomState;
   playerId?: string;
@@ -260,17 +346,34 @@ export interface ServerToClientMessage {
   alive?: boolean;
   killerName?: string;
   message?: string;
+  friends?: FriendEntry[];
+  incomingRequests?: FriendRequestEntry[];
+  outgoingRequests?: FriendRequestEntry[];
+  onlinePlayers?: FriendEntry[];
+  invite?: RoomInviteNotice;
 }
 
 export interface ClientToServerMessage {
   type:
+    | 'player:hello'
     | 'room:create'
     | 'room:join'
     | 'room:leave'
     | 'room:update'
     | 'game:start'
     | 'player:move'
-    | 'player:caught';
+    | 'player:caught'
+    | 'friend:request'
+    | 'friend:respond'
+    | 'friend:remove'
+    | 'friend:invite';
+  playerId?: string;
+  friendCode?: string;
+  appearance?: PlayerAppearance;
+  targetQuery?: string;
+  requestId?: string;
+  accept?: boolean;
+  targetPlayerId?: string;
   roomCode?: string;
   playerName?: string;
   mapId?: MapId;

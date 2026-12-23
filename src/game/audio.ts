@@ -1,4 +1,4 @@
-import type { EnemySoundClip } from '../types/game';
+import type { EnemySoundClip, FootstepSurface } from '../types/game';
 
 /**
  * Clean Web Audio 3D Positional Horror Engine + Multi-Clip Random Custom Monster Voices.
@@ -269,18 +269,21 @@ export class HorrorAudioEngine {
   }
 
   /**
-   * Realistic dynamic heartbeat: subtle calm pulse at low tension, accelerating & pounding loudly during chases.
+   * Realistic dynamic heartbeat:
+   * - Calm distant pulse: low warm ~62Hz thump every ~1.25s
+   * - Monster closing in: pitch climbs clearly higher (62Hz -> 122Hz+),
+   *   multi-harmonic chest resonance warms up, tempo races to ~0.26s, and volume swells strongly.
    */
   public tickDangerEffects(dangerLevel: number, dt: number): void {
     if (!this.ctx || !this.masterGain) return;
     const d = Math.max(0, Math.min(1, dangerLevel));
 
-    // 1.32s calm heartbeat (~45 BPM subtle) -> 0.30s frantic sprint chase (~200 BPM)
-    const beatInterval = Math.max(0.3, 1.28 - d * 0.96);
+    // Exponentially tighter pacing so close chases feel frantic
+    const beatInterval = Math.max(0.26, 1.24 - Math.pow(d, 0.85) * 0.98);
     this.heartbeatTimer -= dt;
     if (this.heartbeatTimer <= 0) {
       this.heartbeatTimer = beatInterval;
-      const strength = 0.16 + d * 0.56;
+      const strength = 0.2 + Math.pow(d, 0.9) * 0.65;
       this.playHeartbeat(strength, d);
     }
   }
@@ -290,72 +293,120 @@ export class HorrorAudioEngine {
     const now = this.ctx.currentTime;
     const lowpass = this.ctx.createBiquadFilter();
     lowpass.type = 'lowpass';
-    lowpass.frequency.value = 115 + dangerLevel * 65;
+    // Opens filter higher as danger climbs so the beat sounds crisper and higher in the chest
+    lowpass.frequency.value = 128 + dangerLevel * 185;
+    lowpass.Q.value = 2.2 + dangerLevel * 1.4;
     lowpass.connect(this.masterGain);
 
     const triggerThump = (offset: number, startFreq: number, endFreq: number, vol: number, dur: number) => {
+      const t0 = now + offset;
+      // Primary chest cavity fundamental
       const osc = this.ctx!.createOscillator();
       const gain = this.ctx!.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(startFreq, now + offset);
-      osc.frequency.exponentialRampToValueAtTime(endFreq, now + offset + dur);
-      gain.gain.setValueAtTime(0.001, now + offset);
-      gain.gain.linearRampToValueAtTime(vol, now + offset + 0.018);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + offset + dur + 0.04);
+      osc.frequency.setValueAtTime(startFreq, t0);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, t0 + dur);
+      gain.gain.setValueAtTime(0.001, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur + 0.045);
       osc.connect(gain);
       gain.connect(lowpass);
-      osc.start(now + offset);
-      osc.stop(now + offset + dur + 0.06);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.06);
+
+      // Warm upper chest harmonic (makes heartbeat feel fuller & noticeably higher as danger rises)
+      const hOsc = this.ctx!.createOscillator();
+      const hGain = this.ctx!.createGain();
+      hOsc.type = 'triangle';
+      hOsc.frequency.setValueAtTime(startFreq * 1.92, t0);
+      hOsc.frequency.exponentialRampToValueAtTime(endFreq * 1.65, t0 + dur * 0.72);
+      hGain.gain.setValueAtTime(0.001, t0);
+      hGain.gain.linearRampToValueAtTime(vol * (0.14 + dangerLevel * 0.28), t0 + 0.01);
+      hGain.gain.exponentialRampToValueAtTime(0.001, t0 + dur * 0.75);
+      hOsc.connect(hGain);
+      hGain.connect(lowpass);
+      hOsc.start(t0);
+      hOsc.stop(t0 + dur + 0.02);
     };
 
-    const dubGap = Math.max(0.11, 0.19 - dangerLevel * 0.06);
+    const pitchClimb = dangerLevel * 44; // +44Hz rise right when monster is on top of you!
+    const dubGap = Math.max(0.095, 0.19 - dangerLevel * 0.085);
     // "LUB"
-    triggerThump(0, 82 + dangerLevel * 12, 34, strength, 0.15);
+    triggerThump(0, 74 + pitchClimb, 36 + pitchClimb * 0.42, strength, 0.145);
     // "DUB"
-    triggerThump(dubGap, 66 + dangerLevel * 10, 29, strength * 0.72, 0.13);
+    triggerThump(dubGap, 62 + pitchClimb * 0.92, 31 + pitchClimb * 0.38, strength * 0.78, 0.12);
   }
 
-  public playFootstep(sprinting: boolean, heavyLanding = false): void {
+  public playFootstep(sprinting: boolean, heavyLanding = false, surface: FootstepSurface = 'concrete'): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer) return;
     const now = this.ctx.currentTime;
     this.stepToggle = !this.stepToggle;
-    const footPitch = this.stepToggle ? 1.0 : 0.91;
+    const lrPitch = this.stepToggle ? 1.03 : 0.92;
 
-    // 1. Crisp low heel-strike thump
-    const thud = this.ctx.createOscillator();
-    const thudGain = this.ctx.createGain();
-    thud.type = 'sine';
-    const startFreq = (heavyLanding ? 105 : sprinting ? 96 : 78) * footPitch;
-    thud.frequency.setValueAtTime(startFreq, now);
-    thud.frequency.exponentialRampToValueAtTime(32, now + (heavyLanding ? 0.12 : 0.075));
-    const thudVol = heavyLanding ? 0.34 : sprinting ? 0.24 : 0.14;
-    thudGain.gain.setValueAtTime(0.001, now);
-    thudGain.gain.linearRampToValueAtTime(thudVol, now + 0.006);
-    thudGain.gain.exponentialRampToValueAtTime(0.001, now + (heavyLanding ? 0.14 : 0.085));
-    thud.connect(thudGain);
-    thudGain.connect(this.masterGain);
-    thud.start(now);
-    thud.stop(now + 0.16);
+    // Surface acoustic profiles (heel resonance, scuff band, splash/creak accent)
+    const profiles: Record<FootstepSurface, { heelFreq: number; scuffFreq: number; scuffQ: number; toeDelay: number; toeVol: number; wet: boolean }> = {
+      carpet: { heelFreq: 68, scuffFreq: 310, scuffQ: 1.2, toeDelay: 0.055, toeVol: 0.12, wet: false },
+      water_tile: { heelFreq: 105, scuffFreq: 1280, scuffQ: 2.2, toeDelay: 0.05, toeVol: 0.26, wet: true },
+      marble: { heelFreq: 132, scuffFreq: 1450, scuffQ: 3.1, toeDelay: 0.048, toeVol: 0.24, wet: false },
+      wood: { heelFreq: 112, scuffFreq: 760, scuffQ: 2.5, toeDelay: 0.052, toeVol: 0.22, wet: false },
+      concrete: { heelFreq: 92, scuffFreq: 690, scuffQ: 1.85, toeDelay: 0.05, toeVol: 0.2, wet: false },
+    };
+    const p = profiles[surface] ?? profiles.concrete;
 
-    // 2. Textured shoe-sole grit / carpet scuff
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
+    const triggerHeel = (delay: number, gainScale: number, freqMult: number) => {
+      const t0 = now + delay;
+      const thud = this.ctx!.createOscillator();
+      const thudGain = this.ctx!.createGain();
+      thud.type = 'sine';
+      const f0 = p.heelFreq * (heavyLanding ? 1.22 : sprinting ? 1.12 : 1.0) * lrPitch * freqMult;
+      thud.frequency.setValueAtTime(f0, t0);
+      thud.frequency.exponentialRampToValueAtTime(30, t0 + (heavyLanding ? 0.11 : 0.068));
+      const thudVol = (heavyLanding ? 0.34 : sprinting ? 0.22 : 0.14) * gainScale;
+      thudGain.gain.setValueAtTime(0.001, t0);
+      thudGain.gain.linearRampToValueAtTime(thudVol, t0 + 0.005);
+      thudGain.gain.exponentialRampToValueAtTime(0.001, t0 + (heavyLanding ? 0.13 : 0.075));
+      thud.connect(thudGain);
+      thudGain.connect(this.masterGain!);
+      thud.start(t0);
+      thud.stop(t0 + 0.15);
 
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    const pitchVar = (0.9 + Math.random() * 0.22) * footPitch;
-    filter.frequency.value = (heavyLanding ? 520 : sprinting ? 640 : 460) * pitchVar;
-    filter.Q.value = 1.65;
+      const src = this.ctx!.createBufferSource();
+      src.buffer = this.noiseBuffer!;
+      const filter = this.ctx!.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.value = p.scuffFreq * (0.9 + Math.random() * 0.22) * lrPitch * freqMult;
+      filter.Q.value = p.scuffQ;
+      const nGain = this.ctx!.createGain();
+      const vol = (heavyLanding ? 0.32 : sprinting ? 0.23 : 0.15) * gainScale;
+      nGain.gain.setValueAtTime(0.001, t0);
+      nGain.gain.linearRampToValueAtTime(vol, t0 + 0.004);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t0 + (p.wet ? 0.14 : 0.085));
+      src.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain!);
+      src.start(t0, Math.random() * 0.7, p.wet ? 0.16 : 0.1);
+    };
 
-    const gain = this.ctx.createGain();
-    const vol = heavyLanding ? 0.36 : sprinting ? 0.26 : 0.16;
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (heavyLanding ? 0.14 : 0.1));
+    // Stage 1: heel strike
+    triggerHeel(0, 1.0, 1.0);
+    // Stage 2: subtle toe roll-off for realistic human gait
+    triggerHeel(heavyLanding ? 0.04 : p.toeDelay, p.toeVol * 3.1, 1.18);
 
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-    src.start(now, Math.random() * 0.6, 0.16);
+    // Extra wet splash shimmer on Poolrooms water tiles
+    if (p.wet) {
+      const splash = this.ctx.createBufferSource();
+      splash.buffer = this.noiseBuffer;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'highpass';
+      hp.frequency.value = 1850 + Math.random() * 450;
+      const sg = this.ctx.createGain();
+      sg.gain.setValueAtTime(sprinting ? 0.14 : 0.08, now + 0.015);
+      sg.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+      splash.connect(hp);
+      hp.connect(sg);
+      sg.connect(this.masterGain);
+      splash.start(now + 0.015, Math.random() * 0.5, 0.21);
+    }
   }
 
   public playJump(): void {
@@ -390,6 +441,54 @@ export class HorrorAudioEngine {
       gain.connect(this.masterGain!);
       osc.start(now + i * 0.06);
       osc.stop(now + i * 0.06 + 0.28);
+    });
+  }
+
+  public playBreakerFlip(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    // Heavy metallic clunk + rising capacitor power-up chime
+    const clunk = this.ctx.createOscillator();
+    const cg = this.ctx.createGain();
+    clunk.type = 'square';
+    clunk.frequency.setValueAtTime(160, now);
+    clunk.frequency.exponentialRampToValueAtTime(52, now + 0.08);
+    cg.gain.setValueAtTime(0.22, now);
+    cg.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    clunk.connect(cg);
+    cg.connect(this.masterGain);
+    clunk.start(now);
+    clunk.stop(now + 0.1);
+
+    const surge = this.ctx.createOscillator();
+    const sg = this.ctx.createGain();
+    surge.type = 'sine';
+    surge.frequency.setValueAtTime(220, now + 0.04);
+    surge.frequency.exponentialRampToValueAtTime(660, now + 0.36);
+    sg.gain.setValueAtTime(0.001, now + 0.04);
+    sg.gain.linearRampToValueAtTime(0.16, now + 0.12);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    surge.connect(sg);
+    sg.connect(this.masterGain);
+    surge.start(now + 0.04);
+    surge.stop(now + 0.45);
+  }
+
+  public playTapePickup(): void {
+    if (!this.ctx || !this.masterGain) return;
+    const now = this.ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = this.ctx!.createOscillator();
+      const gain = this.ctx!.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.055);
+      gain.gain.setValueAtTime(0.001, now + i * 0.055);
+      gain.gain.linearRampToValueAtTime(0.16, now + i * 0.055 + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.32);
+      osc.connect(gain);
+      gain.connect(this.masterGain!);
+      osc.start(now + i * 0.055);
+      osc.stop(now + i * 0.055 + 0.35);
     });
   }
 

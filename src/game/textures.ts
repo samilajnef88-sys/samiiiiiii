@@ -244,6 +244,79 @@ function createFloorAlbedo(mapId: MapId, size = 512): HTMLCanvasElement {
       ctx.lineTo(size, i * ts);
       ctx.stroke();
     }
+  } else if (mapId === 'arcade') {
+    // Classic dark 90s arcade carpet with neon magenta & cyan confetti flecks
+    ctx.fillStyle = '#171128';
+    ctx.fillRect(0, 0, size, size);
+    const colors = ['#ff3ea5', '#00e5ff', '#a855f7', '#ffe066'];
+    for (let i = 0; i < 650; i++) {
+      const x = rand() * size;
+      const y = rand() * size;
+      ctx.fillStyle = colors[Math.floor(rand() * colors.length)];
+      ctx.globalAlpha = 0.28 + rand() * 0.32;
+      if (i % 5 === 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2 + rand() * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillRect(x, y, 3 + rand() * 8, 2 + rand() * 2);
+      }
+    }
+    ctx.globalAlpha = 1;
+    return c;
+  } else if (mapId === 'subway') {
+    // Gritty transit platform poured concrete with worn edge tiles
+    ctx.fillStyle = '#3a3f44';
+    ctx.fillRect(0, 0, size, size);
+    const tiles = 4;
+    const ts = size / tiles;
+    for (let y = 0; y < tiles; y++) {
+      for (let x = 0; x < tiles; x++) {
+        const s = Math.floor((rand() - 0.5) * 16);
+        ctx.fillStyle = `rgb(${56 + s},${61 + s},${66 + s})`;
+        ctx.fillRect(x * ts + 2, y * ts + 2, ts - 4, ts - 4);
+      }
+    }
+    ctx.fillStyle = 'rgba(218,165,32,0.58)';
+    ctx.fillRect(0, size * 0.9, size, size * 0.1);
+    for (let x = 0; x < size; x += 24) {
+      ctx.fillStyle = 'rgba(20,20,20,0.35)';
+      ctx.fillRect(x, size * 0.92, 10, size * 0.06);
+    }
+  } else if (mapId === 'library') {
+    // Warm herringbone-feel oak parquet floorboards
+    ctx.fillStyle = '#4c3624';
+    ctx.fillRect(0, 0, size, size);
+    const planks = 8;
+    const ph = size / planks;
+    for (let y = 0; y < planks; y++) {
+      const s = Math.floor((rand() - 0.5) * 18);
+      ctx.fillStyle = `rgb(${78 + s},${55 + Math.floor(s * 0.7)},${36 + Math.floor(s * 0.5)})`;
+      ctx.fillRect(0, y * ph + 1, size, ph - 2);
+      ctx.fillStyle = 'rgba(24,14,8,0.65)';
+      ctx.fillRect(0, y * ph, size, 2);
+      const seamX = Math.floor((y % 2 === 0 ? 0.35 : 0.72) * size + (rand() - 0.5) * 40);
+      ctx.fillRect(seamX, y * ph, 2, ph);
+    }
+  } else if (mapId === 'bunker') {
+    // Riveted industrial steel diamond-plate deck
+    ctx.fillStyle = '#252c2b';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(12,18,18,0.8)';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, size - 4, size - 4);
+    ctx.strokeRect(size / 2, 0, 2, size);
+    ctx.strokeRect(0, size / 2, size, 2);
+    ctx.fillStyle = 'rgba(120,145,140,0.22)';
+    for (let y = 16; y < size; y += 32) {
+      for (let x = 16; x < size; x += 32) {
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate((x + y) % 64 === 0 ? Math.PI / 4 : -Math.PI / 4);
+        ctx.fillRect(-6, -2, 12, 4);
+        ctx.restore();
+      }
+    }
   } else {
     ctx.fillStyle = '#2b282b';
     ctx.fillRect(0, 0, size, size);
@@ -424,6 +497,71 @@ function createWallAlbedo(mapId: MapId, size = 512): HTMLCanvasElement {
     }
     ctx.fillStyle = '#263434';
     ctx.fillRect(0, size * 0.485, size, size * 0.03);
+  } else if (mapId === 'arcade') {
+    // Deep violet retro paneled walls with neon horizontal stripe trim
+    ctx.fillStyle = '#221738';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#332054';
+    ctx.fillRect(0, size * 0.56, size, size * 0.44);
+    ctx.fillStyle = '#ff3ea5';
+    ctx.fillRect(0, size * 0.53, size, size * 0.025);
+    ctx.fillStyle = '#00e5ff';
+    ctx.fillRect(0, size * 0.565, size, size * 0.015);
+    ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    ctx.lineWidth = 3;
+    for (let x = 0; x < size; x += 64) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, size);
+      ctx.stroke();
+    }
+  } else if (mapId === 'subway') {
+    // Grimy white/mint glazed subway brick tile with dark band
+    ctx.fillStyle = '#c4ccc6';
+    ctx.fillRect(0, 0, size, size);
+    const rowH = 32;
+    const colW = 64;
+    ctx.strokeStyle = 'rgba(30,36,34,0.5)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < size; y += rowH) {
+      const offset = (y / rowH) % 2 === 0 ? 0 : colW / 2;
+      for (let x = -colW; x < size + colW; x += colW) {
+        const s = Math.floor((rand() - 0.5) * 20);
+        ctx.fillStyle = `rgb(${180 + s},${190 + s},${184 + s})`;
+        ctx.fillRect(x + offset + 1, y + 1, colW - 2, rowH - 2);
+      }
+    }
+    ctx.fillStyle = '#2b5e4e';
+    ctx.fillRect(0, size * 0.36, size, size * 0.09);
+  } else if (mapId === 'library') {
+    // Warm cream plaster upper + dark walnut wainscoted wood paneling
+    ctx.fillStyle = '#756652';
+    ctx.fillRect(0, 0, size, size * 0.5);
+    ctx.fillStyle = '#3b281a';
+    ctx.fillRect(0, size * 0.5, size, size * 0.5);
+    ctx.strokeStyle = 'rgba(18,12,6,0.65)';
+    ctx.lineWidth = 4;
+    for (let x = 16; x < size; x += 96) {
+      ctx.strokeRect(x, size * 0.54, 68, size * 0.4);
+    }
+    ctx.fillStyle = '#26180f';
+    ctx.fillRect(0, size * 0.48, size, size * 0.035);
+  } else if (mapId === 'bunker') {
+    // Brutalist concrete bunker bulkhead with stencil stripe
+    ctx.fillStyle = '#384240';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#262e2c';
+    ctx.fillRect(0, size * 0.65, size, size * 0.35);
+    ctx.fillStyle = '#3ed6a5';
+    ctx.fillRect(0, size * 0.635, size, size * 0.018);
+    ctx.strokeStyle = 'rgba(12,16,16,0.65)';
+    ctx.lineWidth = 4;
+    for (let x = 0; x <= size; x += 128) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, size);
+      ctx.stroke();
+    }
   } else {
     ctx.fillStyle = '#3e393d';
     ctx.fillRect(0, 0, size, size);
@@ -508,12 +646,30 @@ function createCeilingAlbedo(mapId: MapId, size = 256): HTMLCanvasElement {
     return c;
   }
 
-  if (mapId === 'parking' || mapId === 'maze') {
-    ctx.fillStyle = '#242322';
+  if (mapId === 'parking' || mapId === 'maze' || mapId === 'subway' || mapId === 'bunker') {
+    ctx.fillStyle = mapId === 'bunker' ? '#1e2625' : '#242322';
     ctx.fillRect(0, 0, size, size);
     ctx.fillStyle = 'rgba(0,0,0,0.28)';
     for (let y = 0; y < size; y += 64) {
       ctx.fillRect(0, y, size, 12);
+    }
+  } else if (mapId === 'arcade') {
+    ctx.fillStyle = '#140e24';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = 'rgba(255,62,165,0.22)';
+    ctx.lineWidth = 2;
+    for (let y = 0; y < size; y += 64) {
+      ctx.strokeRect(0, y, size, 64);
+    }
+  } else if (mapId === 'library') {
+    ctx.fillStyle = '#38291d';
+    ctx.fillRect(0, 0, size, size);
+    ctx.strokeStyle = '#24180f';
+    ctx.lineWidth = 6;
+    for (let y = 0; y < size; y += 64) {
+      for (let x = 0; x < size; x += 64) {
+        ctx.strokeRect(x, y, 64, 64);
+      }
     }
   } else {
     ctx.fillStyle = '#404446';
@@ -620,17 +776,25 @@ export function createMapMaterials(mapId: MapId, renderer: THREE.WebGLRenderer):
           ? 0x8cc2c8
           : mapId === 'cloudcore'
             ? 0x453759
-            : mapId === 'hospital'
-              ? 0x2a3536
-              : mapId === 'school'
-                ? 0x282b24
-                : 0x24262b,
+            : mapId === 'arcade'
+              ? 0x2f1847
+              : mapId === 'subway'
+                ? 0x293230
+                : mapId === 'library'
+                  ? 0x2d1e12
+                  : mapId === 'bunker'
+                    ? 0x1e2b29
+                    : mapId === 'hospital'
+                      ? 0x2a3536
+                      : mapId === 'school'
+                        ? 0x282b24
+                        : 0x24262b,
     roughness: mapId === 'poolrooms' ? 0.3 : 0.55,
     metalness: mapId === 'poolrooms' ? 0.1 : 0.35,
   });
 
   const metal = new THREE.MeshStandardMaterial({
-    color: mapId === 'cloudcore' ? 0xe0d2eb : 0x6c757d,
+    color: mapId === 'cloudcore' ? 0xe0d2eb : mapId === 'library' ? 0x9c7f4d : 0x6c757d,
     roughness: 0.32,
     metalness: 0.82,
   });
@@ -642,15 +806,23 @@ export function createMapMaterials(mapId: MapId, renderer: THREE.WebGLRenderer):
         ? 0xd6eef0
         : mapId === 'cloudcore'
           ? 0xc4b0d9
-          : mapId === 'school'
-            ? 0x4b5c58
-            : mapId === 'supermarket'
-              ? 0x5c646d
-              : mapId === 'parking'
-                ? 0x4f4c46
-                : mapId === 'hospital'
-                  ? 0x6b7c7b
-                  : 0x3f3a3e;
+          : mapId === 'arcade'
+            ? 0x281c45
+            : mapId === 'subway'
+              ? 0x4e585a
+              : mapId === 'library'
+                ? 0x4b321e
+                : mapId === 'bunker'
+                  ? 0x2a3534
+                  : mapId === 'school'
+                    ? 0x4b5c58
+                    : mapId === 'supermarket'
+                      ? 0x5c646d
+                      : mapId === 'parking'
+                        ? 0x4f4c46
+                        : mapId === 'hospital'
+                          ? 0x6b7c7b
+                          : 0x3f3a3e;
 
   const propSecondaryColor =
     mapId === 'backrooms'
@@ -659,22 +831,30 @@ export function createMapMaterials(mapId: MapId, renderer: THREE.WebGLRenderer):
         ? 0x4aa3ad
         : mapId === 'cloudcore'
           ? 0xd98eb5
-          : mapId === 'school'
-            ? 0x634b35
-            : mapId === 'supermarket'
-              ? 0x7c3b36
-              : mapId === 'parking'
-                ? 0x2f2f31
-                : mapId === 'hospital'
-                  ? 0x425154
-                  : 0x262426;
+          : mapId === 'arcade'
+            ? 0xff3ea5
+            : mapId === 'subway'
+              ? 0xc79222
+              : mapId === 'library'
+                ? 0x875637
+                : mapId === 'bunker'
+                  ? 0x36e0ad
+                  : mapId === 'school'
+                    ? 0x634b35
+                    : mapId === 'supermarket'
+                      ? 0x7c3b36
+                      : mapId === 'parking'
+                        ? 0x2f2f31
+                        : mapId === 'hospital'
+                          ? 0x425154
+                          : 0x262426;
 
   const propPrimary = new THREE.MeshStandardMaterial({
     color: propPrimaryColor,
     bumpMap: wallBump,
     bumpScale: 0.02,
     roughness: mapId === 'poolrooms' ? 0.3 : 0.58,
-    metalness: mapId === 'school' || mapId === 'supermarket' ? 0.45 : 0.12,
+    metalness: mapId === 'school' || mapId === 'supermarket' || mapId === 'bunker' ? 0.45 : 0.12,
   });
 
   const propSecondary = new THREE.MeshStandardMaterial({
@@ -697,18 +877,26 @@ export function createMapMaterials(mapId: MapId, renderer: THREE.WebGLRenderer):
         ? 0xf0ffff
         : mapId === 'cloudcore'
           ? 0xffd1ea
-          : mapId === 'parking'
-            ? 0xffcf87
-            : mapId === 'hospital'
-              ? 0xc9fffa
-              : mapId === 'maze'
-                ? 0xffcbb0
-                : 0xe6f2dc;
+          : mapId === 'arcade'
+            ? 0xff80e5
+            : mapId === 'subway'
+              ? 0xd8f5ea
+              : mapId === 'library'
+                ? 0xffd48f
+                : mapId === 'bunker'
+                  ? 0x8effdc
+                  : mapId === 'parking'
+                    ? 0xffcf87
+                    : mapId === 'hospital'
+                      ? 0xc9fffa
+                      : mapId === 'maze'
+                        ? 0xffcbb0
+                        : 0xe6f2dc;
 
   const emissiveTube = new THREE.MeshStandardMaterial({
     color: tubeColor,
     emissive: tubeColor,
-    emissiveIntensity: mapId === 'backrooms' || mapId === 'poolrooms' ? 2.2 : 1.9,
+    emissiveIntensity: mapId === 'backrooms' || mapId === 'poolrooms' || mapId === 'arcade' ? 2.2 : 1.9,
     roughness: 0.25,
     metalness: 0.0,
   });

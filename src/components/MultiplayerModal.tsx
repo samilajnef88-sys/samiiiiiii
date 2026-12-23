@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { X, Users, Copy, Check } from 'lucide-react';
-import type { DifficultyLevel, MapId, MultiplayerRoomState } from '../types/game';
+import { X, Users, Copy, Check, UserPlus } from 'lucide-react';
+import type { DifficultyLevel, LocalPlayerProfile, MapId, MultiplayerRoomState } from '../types/game';
 import { MAP_ORDER, MAP_THEMES } from '../game/maps';
+import { PlayerAvatarSvg } from './PlayerProfileModal';
 
 interface MultiplayerModalProps {
+  profile: LocalPlayerProfile;
   connected: boolean;
   room: MultiplayerRoomState | null;
   localId: string | null;
@@ -15,10 +17,12 @@ interface MultiplayerModalProps {
   onLeaveRoom: () => void;
   onUpdateRoom: (mapId: MapId, difficulty: DifficultyLevel) => void;
   onStartMatch: () => void;
+  onOpenFriends: () => void;
   onClose: () => void;
 }
 
 export function MultiplayerModal({
+  profile,
   connected,
   room,
   localId,
@@ -30,9 +34,10 @@ export function MultiplayerModal({
   onLeaveRoom,
   onUpdateRoom,
   onStartMatch,
+  onOpenFriends,
   onClose,
 }: MultiplayerModalProps) {
-  const [playerName, setPlayerName] = useState('Survivor');
+  const [playerName, setPlayerName] = useState(profile.name || 'Survivor');
   const [joinCode, setJoinCode] = useState('');
   const [copied, setCopied] = useState(false);
 
@@ -63,7 +68,7 @@ export function MultiplayerModal({
               Multiplayer Rooms
             </h2>
             <p className="text-xs text-[#9096a0] mt-0.5">
-              {connected ? 'Relay ready' : 'Connecting to relay...'} · Share a code so friends join the same chase.
+              {connected ? 'Relay ready' : 'Connecting to relay...'} · Invite friends or share a room code.
             </p>
           </div>
           <button
@@ -79,20 +84,31 @@ export function MultiplayerModal({
         <div className="p-6 flex flex-col gap-5">
           {!room ? (
             <>
-              <label className="flex flex-col gap-1.5">
-                <span className="text-xs font-medium text-[#c5c9d0]">Your Name</span>
-                <input
-                  type="text"
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  maxLength={20}
-                  className="px-3 py-2 bg-[#0a0c0f] border border-[#e8e6e1]/20 text-sm text-[#e8e6e1] focus:outline-none focus:border-[#d92632]"
-                />
-              </label>
+              <div className="flex items-center gap-3 p-3 bg-[#0a0c10] border border-[#e8e6e1]/14">
+                <div className="w-11 h-11 shrink-0 bg-[#131720] flex items-center justify-center overflow-hidden border border-[#e8e6e1]/12">
+                  <PlayerAvatarSvg
+                    suitColor={profile.appearance.suitColor}
+                    visorColor={profile.appearance.visorColor}
+                    style={profile.appearance.style}
+                    accessory={profile.appearance.accessory}
+                    size={40}
+                  />
+                </div>
+                <label className="flex-1 flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-[#9ea4ae]">Display Name</span>
+                  <input
+                    type="text"
+                    value={playerName}
+                    onChange={(e) => setPlayerName(e.target.value)}
+                    maxLength={20}
+                    className="px-2.5 py-1.5 bg-[#12161e] border border-[#e8e6e1]/18 text-sm text-[#e8e6e1] focus:outline-none focus:border-[#d92632]"
+                  />
+                </label>
+              </div>
 
               <button
                 type="button"
-                onClick={() => onCreateRoom(playerName.trim() || 'Survivor')}
+                onClick={() => onCreateRoom(playerName.trim() || profile.name || 'Survivor')}
                 className="py-2.5 px-4 bg-[#d92632] hover:bg-[#ee313e] text-white text-sm font-semibold tracking-wide cursor-pointer"
               >
                 Create Room ({MAP_THEMES[selectedMap].shortName})
@@ -115,7 +131,7 @@ export function MultiplayerModal({
                 />
                 <button
                   type="button"
-                  onClick={() => onJoinRoom(joinCode, playerName.trim() || 'Survivor')}
+                  onClick={() => onJoinRoom(joinCode, playerName.trim() || profile.name || 'Survivor')}
                   className="px-5 py-2 bg-[#1a2029] border border-[#e8e6e1]/24 hover:border-[#e8e6e1]/55 text-sm font-medium text-[#e8e6e1] cursor-pointer whitespace-nowrap"
                 >
                   Join
@@ -124,24 +140,33 @@ export function MultiplayerModal({
             </>
           ) : (
             <>
-              <div className="flex items-center justify-between p-4 bg-[#0a0c0f] border border-[#e8e6e1]/16">
+              <div className="flex items-center justify-between gap-2 p-4 bg-[#0a0c0f] border border-[#e8e6e1]/16">
                 <div>
                   <div className="text-xs text-[#9096a0]">Room Code</div>
                   <div className="font-mono text-2xl font-semibold tracking-widest text-[#e8e6e1]">
                     {room.roomCode}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => void handleCopy()}
-                  className="px-3.5 py-2 bg-[#191f28] border border-[#e8e6e1]/22 text-xs text-[#e8e6e1] flex items-center gap-1.5 hover:border-[#e8e6e1]/50 cursor-pointer"
-                >
-                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  {copied ? 'Copied' : 'Copy Code'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onOpenFriends}
+                    className="px-3 py-2 bg-[#1b222e] border border-[#e8e6e1]/22 text-xs text-[#e8e6e1] flex items-center gap-1.5 hover:border-[#e8e6e1]/50 cursor-pointer"
+                  >
+                    <UserPlus className="w-3.5 h-3.5" />
+                    <span>Invite Friends</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy()}
+                    className="px-3 py-2 bg-[#191f28] border border-[#e8e6e1]/22 text-xs text-[#e8e6e1] flex items-center gap-1.5 hover:border-[#e8e6e1]/50 cursor-pointer"
+                  >
+                    {copied ? <Check className="w-3.5 h-3.5 text-[#5dff9f]" /> : <Copy className="w-3.5 h-3.5" />}
+                    {copied ? 'Copied' : 'Copy'}
+                  </button>
+                </div>
               </div>
 
-              {/* Host map selector */}
               {isHost && (
                 <div className="grid grid-cols-2 gap-3">
                   <label className="flex flex-col gap-1 text-xs text-[#c5c9d0]">
@@ -173,7 +198,6 @@ export function MultiplayerModal({
                 </div>
               )}
 
-              {/* Connected players */}
               <div className="flex flex-col gap-2">
                 <div className="flex items-center gap-2 text-xs font-medium text-[#c5c9d0]">
                   <Users className="w-3.5 h-3.5" />
@@ -186,7 +210,15 @@ export function MultiplayerModal({
                       className="px-3 py-2 bg-[#141820] border border-[#e8e6e1]/12 flex items-center justify-between text-sm"
                     >
                       <div className="flex items-center gap-2.5">
-                        <span className="w-2.5 h-2.5 shrink-0" style={{ backgroundColor: p.color }} />
+                        <div className="w-7 h-7 shrink-0 bg-[#0b0d11] flex items-center justify-center overflow-hidden border border-[#e8e6e1]/10">
+                          <PlayerAvatarSvg
+                            suitColor={p.appearance?.suitColor || p.color}
+                            visorColor={p.appearance?.visorColor || '#ffe8a8'}
+                            style={p.appearance?.style || 'survivor'}
+                            accessory={p.appearance?.accessory || 'backpack'}
+                            size={26}
+                          />
+                        </div>
                         <span className="text-[#e8e6e1]">{p.name}</span>
                         {p.id === localId && <span className="text-xs text-[#9096a0]">(You)</span>}
                       </div>
@@ -226,7 +258,7 @@ export function MultiplayerModal({
           {error && <p className="text-xs text-[#ff6b72]">{error}</p>}
           {!room && (
             <p className="text-[11px] text-[#7c838d]">
-              Default map: {MAP_THEMES[selectedMap].name} · Difficulty: {selectedDifficulty}. Real WebSocket room relay syncs player positions and chases.
+              Default map: {MAP_THEMES[selectedMap].name} · Difficulty: {selectedDifficulty}. Real WebSocket relay syncs player appearances, positions, and friends.
             </p>
           )}
         </div>

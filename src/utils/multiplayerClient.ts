@@ -2,15 +2,28 @@ import type {
   ClientToServerMessage,
   DifficultyLevel,
   EnemyArchetype,
+  FriendEntry,
+  FriendRequestEntry,
+  LocalPlayerProfile,
   MapId,
   MultiplayerRoomState,
+  RoomInviteNotice,
   ServerToClientMessage,
 } from '../types/game';
+
+export interface FriendsStatePayload {
+  friends: FriendEntry[];
+  incomingRequests: FriendRequestEntry[];
+  outgoingRequests: FriendRequestEntry[];
+  onlinePlayers: FriendEntry[];
+}
 
 export interface MultiplayerClientHandlers {
   onStatusChange: (connected: boolean) => void;
   onRoomUpdate: (room: MultiplayerRoomState | null, localId: string | null) => void;
   onGameStarted: (room: MultiplayerRoomState) => void;
+  onFriendsUpdate?: (state: FriendsStatePayload) => void;
+  onRoomInvite?: (invite: RoomInviteNotice) => void;
   onError: (msg: string) => void;
 }
 
@@ -19,6 +32,7 @@ export class MultiplayerRoomClient {
   private handlers: MultiplayerClientHandlers;
   private clientId: string | null = null;
   private room: MultiplayerRoomState | null = null;
+  private latestProfile: LocalPlayerProfile | null = null;
   private reconnectTimer = 0;
   private intentionallyClosed = false;
 
@@ -26,8 +40,17 @@ export class MultiplayerRoomClient {
     this.handlers = handlers;
   }
 
-  public connect(): void {
-    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+  public connect(profile?: LocalPlayerProfile): void {
+    if (profile) {
+      this.latestProfile = profile;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      if (profile) {
+        this.sendHello(profile);
+      }
+      return;
+    }
+    if (this.ws && this.ws.readyState === WebSocket.CONNECTING) {
       return;
     }
     this.intentionallyClosed = false;
@@ -40,6 +63,9 @@ export class MultiplayerRoomClient {
 
       ws.onopen = () => {
         this.handlers.onStatusChange(true);
+        if (this.latestProfile) {
+          this.sendHello(this.latestProfile);
+        }
       };
 
       ws.onmessage = (event) => {
@@ -111,6 +137,19 @@ export class MultiplayerRoomClient {
           this.handlers.onRoomUpdate({ ...this.room }, this.clientId);
         }
         break;
+      case 'friends:state':
+        this.handlers.onFriendsUpdate?.({
+          friends: msg.friends ?? [],
+          incomingRequests: msg.incomingRequests ?? [],
+          outgoingRequests: msg.outgoingRequests ?? [],
+          onlinePlayers: msg.onlinePlayers ?? [],
+        });
+        break;
+      case 'friend:invite':
+        if (msg.invite) {
+          this.handlers.onRoomInvite?.(msg.invite);
+        }
+        break;
       case 'room:error':
         this.handlers.onError(msg.message ?? 'Multiplayer room error.');
         break;
@@ -123,16 +162,53 @@ export class MultiplayerRoomClient {
     }
   }
 
+  public sendHello(profile: LocalPlayerProfile): void {
+    this.latestProfile = profile;
+    this.send({
+      type: 'player:hello',
+      playerId: profile.playerId,
+      playerName: profile.name,
+      friendCode: profile.friendCode,
+      appearance: profile.appearance,
+    });
+  }
+
+  public sendFriendRequest(targetQuery: string): void {
+    this.send({ type: 'friend:request', targetQuery: targetQuery.trim() });
+  }
+
+  public respondFriendRequest(requestId: string, accept: boolean): void {
+    this.send({ type: 'friend:respond', requestId, accept });
+  }
+
+  public removeFriend(targetPlayerId: string): void {
+    this.send({ type: 'friend:remove', targetPlayerId });
+  }
+
+  public inviteFriend(targetPlayerId: string): void {
+    this.send({ type: 'friend:invite', targetPlayerId });
+  }
+
   public createRoom(
     playerName: string,
     mapId: MapId,
     difficulty: DifficultyLevel,
     enemies: Array<{ id: string; name: string; archetype: EnemyArchetype; accentColor: string }>,
+    profile?: LocalPlayerProfile,
   ): void {
-    this.connect();
+    this.connect(profile);
     const waitSend = () => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.send({ type: 'room:create', playerName, mapId, difficulty, enemies });
+        this.send({
+          type: 'room:create',
+          playerId: profile?.playerId ?? this.latestProfile?.playerId,
+          playerName,
+          friendCode: profile?.friendCode ?? this.latestProfile?.friendCode,
+          appearance: profile?.appearance ?? this.latestProfile?.appearance,
+          mapId,
+          difficulty,
+          enemies,
+        });
       } else {
         window.setTimeout(waitSend, 120);
       }
@@ -140,8 +216,8 @@ export class MultiplayerRoomClient {
     waitSend();
   }
 
-  public joinRoom(roomCode: string, playerName: string): void {
-    this.connect();
+  public joinRoom(roomCode: string, playerName: string, profile?: LocalPlayerProfile): void {
+    this.connect(profile);
     const clean = roomCode.trim().toUpperCase();
     if (!clean) {
       this.handlers.onError('Enter a valid room code.');
@@ -149,7 +225,14 @@ export class MultiplayerRoomClient {
     }
     const waitSend = () => {
       if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-        this.send({ type: 'room:join', roomCode: clean, playerName });
+        this.send({
+          type: 'room:join',
+          roomCode: clean,
+          playerId: profile?.playerId ?? this.latestProfile?.playerId,
+          playerName,
+          friendCode: profile?.friendCode ?? this.latestProfile?.friendCode,
+          appearance: profile?.appearance ?? this.latestProfile?.appearance,
+        });
       } else {
         window.setTimeout(waitSend, 120);
       }

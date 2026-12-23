@@ -1,0 +1,17 @@
+{
+  "players": {
+    "usr-my0ijmpe-b1x6o7": {
+      "playerId": "usr-my0ijmpe-b1x6o7",
+      "name": "Survivor23",
+      "friendCode": "SURV-3297",
+      "appearance": {
+        "suitColor": "#3b6ea5",
+        "visorColor": "#ffe8a8",
+        "style": "survivor",
+        "accessory": "backpack"
+      }
+    }
+  },
+  "friendships": [],
+  "requests": []
+}
