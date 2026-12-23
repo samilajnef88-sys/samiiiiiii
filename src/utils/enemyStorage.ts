@@ -1,0 +1,375 @@
+import type { CustomEnemy, MapId } from '../types/game';
+
+const DB_NAME = 'friends_exe_db';
+const DB_VERSION = 1;
+const STORE_ENEMIES = 'enemies';
+const LS_BEST_PREFIX = 'friends_exe_best_';
+const LS_BEST_ESC_PREFIX = 'friends_exe_best_esc_';
+const LS_UNLOCKED_KEY = 'friends_exe_unlocked_levels';
+const LS_CLEARED_KEY = 'friends_exe_cleared_levels';
+const LS_SETTINGS_KEY = 'friends_exe_settings';
+
+function createPresetPortrait(variant: 'smiler' | 'watcher' | 'bruiser'): string {
+  const size = 512;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, size, size);
+
+  if (variant === 'smiler') {
+    const glow = ctx.createRadialGradient(256, 256, 60, 256, 256, 225);
+    glow.addColorStop(0, 'rgba(235, 226, 212, 1)');
+    glow.addColorStop(0.7, 'rgba(182, 174, 165, 0.96)');
+    glow.addColorStop(1, 'rgba(20, 12, 14, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.ellipse(256, 256, 178, 216, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const ex of [186, 326]) {
+      const ey = ex === 186 ? 202 : 210;
+      ctx.fillStyle = '#090708';
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 44, 56, ex === 186 ? -0.18 : 0.22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffefe0';
+      ctx.beginPath();
+      ctx.arc(ex + (ex === 186 ? 6 : -6), ey + 4, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#d92632';
+      ctx.beginPath();
+      ctx.arc(ex + (ex === 186 ? 6 : -6), ey + 4, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(28,18,18,0.75)';
+    ctx.beginPath();
+    ctx.moveTo(256, 232);
+    ctx.lineTo(234, 294);
+    ctx.lineTo(278, 294);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#090607';
+    ctx.beginPath();
+    ctx.moveTo(118, 306);
+    ctx.quadraticCurveTo(256, 470, 394, 298);
+    ctx.quadraticCurveTo(256, 366, 118, 306);
+    ctx.fill();
+
+    ctx.fillStyle = '#eae4d8';
+    for (let i = 0; i < 11; i++) {
+      const t = i / 10;
+      const x = 148 + t * 216;
+      const arcY = 330 + Math.sin(t * Math.PI) * 34;
+      ctx.fillRect(x - 7, arcY - 2, 13, 28 + (i % 3) * 6);
+    }
+  } else if (variant === 'watcher') {
+    ctx.fillStyle = '#121518';
+    ctx.beginPath();
+    ctx.ellipse(256, 260, 174, 212, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(130, 185, 195, 0.45)';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    for (const ex of [184, 328]) {
+      ctx.fillStyle = '#f2ede4';
+      ctx.beginPath();
+      ctx.ellipse(ex, 224, 58, 66, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#6b1218';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.fillStyle = '#2d4b52';
+      ctx.beginPath();
+      ctx.arc(ex, 226, 22, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#050505';
+      ctx.beginPath();
+      ctx.arc(ex, 226, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(ex - 7, 216, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#050505';
+    ctx.beginPath();
+    ctx.ellipse(256, 366, 44, 72, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(200,195,188,0.4)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(217,38,50,0.22)';
+    ctx.fillRect(92, 192, 328, 12);
+    ctx.fillStyle = 'rgba(140,220,235,0.22)';
+    ctx.fillRect(102, 248, 308, 8);
+  } else {
+    ctx.fillStyle = '#993e2d';
+    ctx.beginPath();
+    ctx.roundRect(98, 72, 316, 368, 130);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(24,8,6,0.55)';
+    ctx.fillRect(110, 122, 292, 82);
+    ctx.fillStyle = '#ffdf85';
+    ctx.beginPath();
+    ctx.moveTo(140, 192);
+    ctx.lineTo(234, 226);
+    ctx.lineTo(150, 248);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(372, 192);
+    ctx.lineTo(278, 226);
+    ctx.lineTo(362, 248);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#090302';
+    ctx.beginPath();
+    ctx.arc(192, 226, 12, 0, Math.PI * 2);
+    ctx.arc(320, 226, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#180504';
+    ctx.beginPath();
+    ctx.roundRect(156, 306, 200, 88, 22);
+    ctx.fill();
+    ctx.fillStyle = '#f2e8c9';
+    for (let i = 0; i < 6; i++) {
+      ctx.fillRect(168 + i * 31, 314, 24, 30);
+      ctx.fillRect(168 + i * 31, 356, 24, 28);
+    }
+  }
+
+  return c.toDataURL('image/png');
+}
+
+export function buildPresetEnemies(): CustomEnemy[] {
+  const now = Date.now();
+  return [
+    {
+      id: 'preset-smiler',
+      name: 'Hallway Smiler',
+      imageDataUrl: createPresetPortrait('smiler'),
+      cropFocusX: 0.5,
+      cropFocusY: 0.5,
+      cropZoom: 1,
+      speedMultiplier: 1.0,
+      archetype: 'chaser',
+      enabled: true,
+      isPreset: true,
+      accentColor: '#d92632',
+      soundPitch: 0.9,
+      soundClips: [],
+      soundNames: [],
+      soundIntervalSec: 4.5,
+      createdAt: now - 3000,
+      updatedAt: now - 3000,
+    },
+    {
+      id: 'preset-watcher',
+      name: 'Night Watcher',
+      imageDataUrl: createPresetPortrait('watcher'),
+      cropFocusX: 0.5,
+      cropFocusY: 0.5,
+      cropZoom: 1,
+      speedMultiplier: 1.05,
+      archetype: 'stalker',
+      enabled: true,
+      isPreset: true,
+      accentColor: '#5fa4ad',
+      soundPitch: 1.28,
+      soundClips: [],
+      soundNames: [],
+      soundIntervalSec: 5.0,
+      createdAt: now - 2000,
+      updatedAt: now - 2000,
+    },
+    {
+      id: 'preset-bruiser',
+      name: 'Red Alert',
+      imageDataUrl: createPresetPortrait('bruiser'),
+      cropFocusX: 0.5,
+      cropFocusY: 0.5,
+      cropZoom: 1,
+      speedMultiplier: 0.96,
+      archetype: 'flanker',
+      enabled: true,
+      isPreset: true,
+      accentColor: '#d48236',
+      soundPitch: 0.72,
+      soundClips: [],
+      soundNames: [],
+      soundIntervalSec: 4.0,
+      createdAt: now - 1000,
+      updatedAt: now - 1000,
+    },
+  ];
+}
+
+function openDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_ENEMIES)) {
+        db.createObjectStore(STORE_ENEMIES, { keyPath: 'id' });
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('IndexedDB unavailable'));
+  });
+}
+
+export async function loadEnemiesFromDb(): Promise<CustomEnemy[]> {
+  try {
+    const db = await openDatabase();
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_ENEMIES, 'readonly');
+      const store = tx.objectStore(STORE_ENEMIES);
+      const req = store.getAll();
+      req.onsuccess = () => {
+        const list = (req.result as CustomEnemy[]) ?? [];
+        db.close();
+        if (list.length === 0) {
+          resolve(buildPresetEnemies());
+        } else {
+          list.sort((a, b) => a.createdAt - b.createdAt);
+          resolve(list);
+        }
+      };
+      req.onerror = () => {
+        db.close();
+        reject(req.error);
+      };
+    });
+  } catch {
+    return buildPresetEnemies();
+  }
+}
+
+export async function saveEnemyToDb(enemy: CustomEnemy): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ENEMIES, 'readwrite');
+    tx.objectStore(STORE_ENEMIES).put(enemy);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export async function deleteEnemyFromDb(id: string): Promise<void> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_ENEMIES, 'readwrite');
+    tx.objectStore(STORE_ENEMIES).delete(id);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+export function getBestSurvivalTime(mapId: string): number {
+  try {
+    const raw = localStorage.getItem(`${LS_BEST_PREFIX}${mapId}`);
+    const val = raw ? parseFloat(raw) : 0;
+    return Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setBestSurvivalTime(mapId: string, seconds: number): void {
+  try {
+    localStorage.setItem(`${LS_BEST_PREFIX}${mapId}`, seconds.toFixed(2));
+  } catch {
+    // ignore
+  }
+}
+
+export function getBestEscapeTime(mapId: string): number {
+  try {
+    const raw = localStorage.getItem(`${LS_BEST_ESC_PREFIX}${mapId}`);
+    const val = raw ? parseFloat(raw) : 0;
+    return Number.isFinite(val) ? val : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function setBestEscapeTime(mapId: string, seconds: number): void {
+  try {
+    localStorage.setItem(`${LS_BEST_ESC_PREFIX}${mapId}`, seconds.toFixed(2));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadUnlockedLevels(): MapId[] {
+  try {
+    const raw = localStorage.getItem(LS_UNLOCKED_KEY);
+    if (!raw) return ['backrooms'];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? (parsed as MapId[]) : ['backrooms'];
+  } catch {
+    return ['backrooms'];
+  }
+}
+
+export function saveUnlockedLevels(levels: MapId[]): void {
+  try {
+    localStorage.setItem(LS_UNLOCKED_KEY, JSON.stringify(levels));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadClearedLevels(): MapId[] {
+  try {
+    const raw = localStorage.getItem(LS_CLEARED_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as MapId[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveClearedLevels(levels: MapId[]): void {
+  try {
+    localStorage.setItem(LS_CLEARED_KEY, JSON.stringify(levels));
+  } catch {
+    // ignore
+  }
+}
+
+export function loadSavedSettings<T>(fallback: T): T {
+  try {
+    const raw = localStorage.getItem(LS_SETTINGS_KEY);
+    if (!raw) return fallback;
+    return { ...fallback, ...JSON.parse(raw) };
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveSettings<T>(settings: T): void {
+  try {
+    localStorage.setItem(LS_SETTINGS_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore
+  }
+}

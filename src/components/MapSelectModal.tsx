@@ -1,0 +1,228 @@
+import { X, Check, Lock, Trophy } from 'lucide-react';
+import { DIFFICULTY_CONFIGS, type DifficultyLevel, type MapId } from '../types/game';
+import { MAP_ORDER, MAP_THEMES } from '../game/maps';
+import { getBestEscapeTime, getBestSurvivalTime } from '../utils/enemyStorage';
+import { formatSurvivalTime } from '../game/rules';
+
+interface MapSelectModalProps {
+  selectedMap: MapId;
+  selectedDifficulty: DifficultyLevel;
+  unlockedLevels: MapId[];
+  clearedLevels: MapId[];
+  escapeBestTimes?: Record<string, number>;
+  isAdmin: boolean;
+  onSelectMap: (mapId: MapId) => void;
+  onSelectDifficulty: (diff: DifficultyLevel) => void;
+  onClose: () => void;
+}
+
+export function MapSelectModal({
+  selectedMap,
+  selectedDifficulty,
+  unlockedLevels,
+  clearedLevels,
+  escapeBestTimes,
+  isAdmin,
+  onSelectMap,
+  onSelectDifficulty,
+  onClose,
+}: MapSelectModalProps) {
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/78 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Levels, Backrooms, Dreamcore and Difficulty Selection"
+    >
+      <div className="w-full max-w-5xl max-h-[90vh] bg-[#101318] border border-[#e8e6e1]/18 flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e8e6e1]/12 shrink-0">
+          <div>
+            <h2 className="font-display text-2xl font-semibold tracking-wide text-[#e8e6e1]">
+              Levels & Difficulty
+            </h2>
+            <p className="text-xs text-[#9096a0] mt-0.5">
+              Collect the keys and unlock the Escape Door on each level to advance through Backrooms, Dreamcore, and Found Footage locations.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close map selection"
+            className="w-9 h-9 flex items-center justify-center border border-[#e8e6e1]/18 text-[#c8ccd2] hover:text-white hover:border-[#e8e6e1]/45 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="flex-1 overflow-y-auto horror-scroll p-6 flex flex-col gap-6">
+          {/* Maps Grid (8 Levels) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {MAP_ORDER.map((id) => {
+              const meta = MAP_THEMES[id];
+              const isSelected = selectedMap === id;
+              const isUnlocked = isAdmin || id === 'backrooms' || unlockedLevels.includes(id);
+              const isCleared = clearedLevels.includes(id);
+              const bestEsc = escapeBestTimes?.[id] ?? getBestEscapeTime(id);
+              const bestSurv = getBestSurvivalTime(id);
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={!isUnlocked}
+                  onClick={() => {
+                    if (isUnlocked) onSelectMap(id);
+                  }}
+                  className={`text-left border transition-colors flex flex-col overflow-hidden ${
+                    !isUnlocked
+                      ? 'border-[#e8e6e1]/10 bg-[#0c0e12] opacity-60 cursor-not-allowed'
+                      : isSelected
+                        ? 'border-[#d92632] bg-[#181c23] cursor-pointer'
+                        : 'border-[#e8e6e1]/14 bg-[#12161c] hover:border-[#e8e6e1]/40 cursor-pointer'
+                  }`}
+                >
+                  {/* Atmospheric geometric blueprint preview */}
+                  <div
+                    className="h-24 w-full relative flex items-center justify-center border-b border-[#e8e6e1]/10"
+                    style={{ background: meta.previewGradient }}
+                  >
+                    <svg viewBox="0 0 120 64" className="w-4/5 h-4/5 opacity-50" aria-hidden="true">
+                      <rect x="8" y="6" width="104" height="52" fill="none" stroke={meta.accentHex} strokeWidth="2" />
+                      {id === 'backrooms' && (
+                        <>
+                          <line x1="36" y1="6" x2="36" y2="44" stroke={meta.accentHex} strokeWidth="2" />
+                          <line x1="68" y1="20" x2="68" y2="58" stroke={meta.accentHex} strokeWidth="2" />
+                          <line x1="88" y1="6" x2="88" y2="36" stroke={meta.accentHex} strokeWidth="2" />
+                          <rect x="46" y="24" width="12" height="10" fill={meta.accentHex} opacity="0.7" />
+                        </>
+                      )}
+                      {id === 'poolrooms' && (
+                        <>
+                          {[24, 52, 80].map((x) => (
+                            <circle key={x} cx={x + 6} cy="24" r="5" fill={meta.accentHex} opacity="0.75" />
+                          ))}
+                          <path d="M16 42 Q 36 36, 56 42 T 104 42" fill="none" stroke={meta.accentHex} strokeWidth="2.5" />
+                        </>
+                      )}
+                      {id === 'cloudcore' && (
+                        <>
+                          <rect x="20" y="18" width="12" height="12" fill={meta.accentHex} opacity="0.65" />
+                          <rect x="88" y="18" width="12" height="12" fill={meta.accentHex} opacity="0.65" />
+                          <circle cx="60" cy="32" r="14" fill="none" stroke={meta.accentHex} strokeWidth="2.5" />
+                          <circle cx="60" cy="32" r="5" fill={meta.accentHex} />
+                        </>
+                      )}
+                      {id === 'school' && (
+                        <>
+                          <line x1="40" y1="6" x2="40" y2="38" stroke={meta.accentHex} strokeWidth="2" />
+                          <line x1="80" y1="6" x2="80" y2="38" stroke={meta.accentHex} strokeWidth="2" />
+                          <rect x="20" y="20" width="10" height="12" fill={meta.accentHex} />
+                          <rect x="55" y="20" width="12" height="12" fill={meta.accentHex} />
+                        </>
+                      )}
+                      {id === 'supermarket' && (
+                        <>
+                          {[22, 42, 62, 82].map((x) => (
+                            <rect key={x} x={x} y="16" width="10" height="32" fill={meta.accentHex} />
+                          ))}
+                        </>
+                      )}
+                      {id === 'parking' && (
+                        <>
+                          {[24, 54, 84].map((x) => (
+                            <g key={x}>
+                              <rect x={x} y="18" width="8" height="8" fill={meta.accentHex} />
+                              <rect x={x} y="38" width="8" height="8" fill={meta.accentHex} />
+                            </g>
+                          ))}
+                        </>
+                      )}
+                      {id === 'hospital' && (
+                        <>
+                          <line x1="44" y1="6" x2="44" y2="58" stroke={meta.accentHex} strokeWidth="2" />
+                          <line x1="76" y1="6" x2="76" y2="58" stroke={meta.accentHex} strokeWidth="2" />
+                          <path d="M56 26 h8 v-4 h4 v4 h4 v4 h-4 v4 h-4 v-4 h-8 z" fill={meta.accentHex} />
+                        </>
+                      )}
+                      {id === 'maze' && (
+                        <>
+                          <path d="M24 6 v32 h22 v-18 h28 v28 h-16" fill="none" stroke={meta.accentHex} strokeWidth="3" />
+                          <path d="M94 58 v-32 h-14" fill="none" stroke={meta.accentHex} strokeWidth="3" />
+                        </>
+                      )}
+                    </svg>
+
+                    <span className="absolute top-2 left-2.5 px-1.5 py-0.5 text-[10px] font-mono bg-black/65 border border-[#e8e6e1]/15 text-[#e8e6e1]">
+                      L{meta.levelNumber} · {meta.collectionTag}
+                    </span>
+
+                    {!isUnlocked ? (
+                      <div className="absolute top-2 right-2 w-6 h-6 bg-black/75 border border-[#e8e6e1]/20 flex items-center justify-center text-[#9096a0]">
+                        <Lock className="w-3.5 h-3.5" />
+                      </div>
+                    ) : isSelected ? (
+                      <div className="absolute top-2 right-2 w-6 h-6 bg-[#d92632] flex items-center justify-center text-white">
+                        <Check className="w-3.5 h-3.5" />
+                      </div>
+                    ) : isCleared ? (
+                      <div className="absolute top-2 right-2 w-6 h-6 bg-[#133d28] border border-[#26d975]/70 flex items-center justify-center text-[#5dff9f]">
+                        <Trophy className="w-3.5 h-3.5" />
+                      </div>
+                    ) : null}
+
+                    <span className="absolute bottom-1.5 left-2.5 font-mono text-[10px] text-[#e8e6e1]/80">
+                      {meta.locationCode} · {meta.keyItemName}
+                    </span>
+                  </div>
+
+                  <div className="p-3 flex flex-col gap-1 flex-1">
+                    <div className="text-sm font-semibold text-[#e8e6e1] leading-snug">{meta.shortName}</div>
+                    <p className="text-[11px] text-[#9096a0] leading-relaxed line-clamp-2">{meta.subtitle}</p>
+                    <div className="text-[11px] font-mono tabular-nums text-[#b5bac3] pt-1.5 mt-auto">
+                      {!isUnlocked
+                        ? `Clear L${meta.levelNumber - 1} to unlock`
+                        : bestEsc > 0
+                          ? `Escape ${formatSurvivalTime(bestEsc)}`
+                          : bestSurv > 0
+                            ? `Best ${formatSurvivalTime(bestSurv)}`
+                            : 'Not cleared yet'}
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Difficulty Selector */}
+          <div className="flex flex-col gap-2.5 pt-2 border-t border-[#e8e6e1]/12">
+            <h3 className="text-sm font-semibold text-[#e8e6e1]">AI Difficulty</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {(['easy', 'normal', 'nightmare'] as DifficultyLevel[]).map((diffId) => {
+                const cfg = DIFFICULTY_CONFIGS[diffId];
+                const active = selectedDifficulty === diffId;
+                return (
+                  <button
+                    key={diffId}
+                    type="button"
+                    onClick={() => onSelectDifficulty(diffId)}
+                    className={`p-3.5 text-left border transition-colors cursor-pointer ${
+                      active
+                        ? 'bg-[#d92632]/16 border-[#d92632] text-white'
+                        : 'bg-[#12161c] border-[#e8e6e1]/14 text-[#c5c9d0] hover:border-[#e8e6e1]/40'
+                    }`}
+                  >
+                    <div className="text-sm font-semibold">{cfg.label}</div>
+                    <div className="text-xs text-[#9ba1ab] mt-1 leading-relaxed">{cfg.subtitle}</div>
+                    <div className="text-[11px] font-mono tabular-nums text-[#b5bac3] mt-2">
+                      Start {cfg.initialEnemies} · Cap {cfg.maxEnemies} · {cfg.baseEnemySpeed.toFixed(1)} m/s
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
