@@ -7,10 +7,12 @@ import {
   Settings as SettingsIcon,
   UserPlus,
   Bell,
+  Crosshair,
 } from 'lucide-react';
 import {
   DEFAULT_SETTINGS,
   DIFFICULTY_CONFIGS,
+  type ActivePuzzlePrompt,
   type CustomEnemy,
   type DifficultyLevel,
   type FriendEntry,
@@ -30,9 +32,11 @@ import {
 import { MAP_ORDER, MAP_THEMES } from './game/maps';
 import { FriendsHorrorEngine } from './game/engine';
 import {
+  buildBackupPayload,
   buildPresetEnemies,
   deleteEnemyFromDb,
   deleteServerEntity,
+  downloadBackupFile,
   fetchServerEntities,
   loadClearedLevels,
   loadDeletedEntityIds,
@@ -40,11 +44,14 @@ import {
   loadSavedSettings,
   markEntityDeletedLocally,
   mergeEntityRosters,
+  parseAndValidateBackupJson,
   replaceAllEnemiesInDb,
   saveClearedLevels,
   saveEnemyToDb,
   saveServerEntity,
   saveSettings,
+  setBestEscapeTime,
+  setBestSurvivalTime,
   unmarkEntityDeletedLocally,
 } from './utils/enemyStorage';
 import { loadPlayerProfile, savePlayerProfile } from './utils/playerProfile';
@@ -56,6 +63,7 @@ import { MultiplayerModal } from './components/MultiplayerModal';
 import { SettingsModal } from './components/SettingsModal';
 import { PlayerAvatarSvg, PlayerProfileModal } from './components/PlayerProfileModal';
 import { FriendsModal } from './components/FriendsModal';
+import { PuzzleModal } from './components/PuzzleModal';
 import { GameOverModal, PauseModal, VictoryModal } from './components/StatusModals';
 
 const INITIAL_HUD: HudSnapshot = {
@@ -74,18 +82,37 @@ const INITIAL_HUD: HudSnapshot = {
   threatBlipAngles: [],
   keyBlips: [],
   breakerBlips: [],
+  puzzleBlips: [],
   tapeBlip: null,
   doorBlip: null,
   keysCollected: 0,
   keysRequired: 0,
   breakersFlipped: 0,
   breakersRequired: 0,
+  puzzlesSolved: 0,
+  puzzlesRequired: 0,
+  nearbyPuzzle: null,
   tapeCollected: false,
   doorUnlocked: false,
   pickupToast: '',
   closeCalls: 0,
   nextWaveIn: 22,
   multiplayerCount: 1,
+  fps: 60,
+  shooterEnabled: false,
+  activeWeaponId: 'pistol',
+  activeWeaponName: 'M9 Tactical',
+  magAmmo: 12,
+  magSize: 12,
+  reserveAmmo: 60,
+  isReloading: false,
+  reloadProgress: 0,
+  isAiming: false,
+  crosshairSpread: 10,
+  hitMarkerKind: 'none',
+  kills: 0,
+  headshots: 0,
+  ammoBlips: [],
 };
 
 export default function App() {
@@ -100,6 +127,7 @@ export default function App() {
   const [settings, setSettings] = useState<GameSettings>(() => loadSavedSettings(DEFAULT_SETTINGS));
   const [enemies, setEnemies] = useState<CustomEnemy[]>(() => buildPresetEnemies());
   const [hud, setHud] = useState<HudSnapshot>(INITIAL_HUD);
+  const [activePuzzle, setActivePuzzle] = useState<ActivePuzzlePrompt | null>(null);
   const [gameOverSnap, setGameOverSnap] = useState<GameOverSnapshot | null>(null);
   const [victorySnap, setVictorySnap] = useState<VictorySnapshot | null>(null);
 
@@ -127,6 +155,8 @@ export default function App() {
   const enemiesRef = useRef(enemies);
   const screenRef = useRef(screenState);
   const modalRef = useRef(activeModal);
+  const hudRef = useRef(hud);
+  const activePuzzleRef = useRef(activePuzzle);
   const profileRef = useRef(profile);
   const clearedRef = useRef(clearedLevels);
 
@@ -135,6 +165,8 @@ export default function App() {
   enemiesRef.current = enemies;
   screenRef.current = screenState;
   modalRef.current = activeModal;
+  hudRef.current = hud;
+  activePuzzleRef.current = activePuzzle;
   profileRef.current = profile;
   clearedRef.current = clearedLevels;
 
@@ -204,6 +236,8 @@ export default function App() {
           engineRef.current?.updateSettings(next);
           return next;
         });
+        setActivePuzzle(null);
+        engineRef.current?.setPuzzleModalActive(null);
         setGameOverSnap(null);
         setVictorySnap(null);
         engineRef.current?.startRun('multiplayer', room.mapId);
@@ -289,6 +323,11 @@ export default function App() {
     engineRef.current = engine;
 
     const params = new URLSearchParams(window.location.search);
+    if (params.get('shooter') === '1') {
+      const shooterSettings: GameSettings = { ...settings, shooterEnabled: true };
+      setSettings(shooterSettings);
+      engine.updateSettings(shooterSettings);
+    }
     if (params.get('autostart') === '1') {
       engine.startRun(modeRef.current, mapRef.current);
       setScreenState('playing');
@@ -303,10 +342,34 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sync Pause/Escape state mirror back from engine key handler
+  // Sync Pause/Escape & E-to-open-puzzle terminal keys
   useEffect(() => {
     const syncPauseKey = (e: KeyboardEvent) => {
+      if (e.code === 'KeyE') {
+        if (
+          screenRef.current === 'playing' &&
+          modalRef.current === 'none' &&
+          !activePuzzleRef.current &&
+          hudRef.current.nearbyPuzzle
+        ) {
+          const tag = (e.target as HTMLElement | null)?.tagName;
+          if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+            e.preventDefault();
+            const np = hudRef.current.nearbyPuzzle;
+            setActivePuzzle(np);
+            engineRef.current?.setPuzzleModalActive(np.id);
+          }
+        }
+        return;
+      }
       if (e.code === 'Escape' || e.code === 'KeyP') {
+        if (activePuzzleRef.current) {
+          if (e.code === 'Escape') {
+            setActivePuzzle(null);
+            engineRef.current?.setPuzzleModalActive(null);
+          }
+          return;
+        }
         if (modalRef.current !== 'none') {
           if (e.code === 'Escape') setActiveModal('none');
           return;
@@ -346,6 +409,8 @@ export default function App() {
     const targetMap = overrideMapId ?? mapRef.current;
     if (overrideMapId) setSelectedMap(overrideMapId);
     setActiveModal('none');
+    setActivePuzzle(null);
+    engineRef.current?.setPuzzleModalActive(null);
     setGameOverSnap(null);
     setVictorySnap(null);
     setSelectedMode(mode);
@@ -408,6 +473,84 @@ export default function App() {
     void saveServerEntity(updated);
   }, []);
 
+  const handleExportBackup = useCallback((): string => {
+    const payload = buildBackupPayload(
+      enemiesRef.current,
+      settings as unknown as Record<string, unknown>,
+      clearedRef.current,
+    );
+    return downloadBackupFile(payload);
+  }, [settings]);
+
+  const handleImportBackup = useCallback(async (file: File): Promise<string> => {
+    const rawText = await file.text();
+    const parsed = parseAndValidateBackupJson(rawText);
+
+    // Unmark any imported entities from local deleted tombstones
+    for (const enemy of parsed.enemies) {
+      unmarkEntityDeletedLocally(enemy.id);
+    }
+
+    // Merge with current roster, letting imported cards override same-ID entries
+    const byId = new Map<string, CustomEnemy>();
+    for (const cur of enemiesRef.current) {
+      byId.set(cur.id, cur);
+    }
+    for (const imp of parsed.enemies) {
+      byId.set(imp.id, { ...imp, updatedAt: Math.max(imp.updatedAt || 0, Date.now()) });
+    }
+    const nextList = Array.from(byId.values()).sort((a, b) => a.createdAt - b.createdAt);
+
+    await replaceAllEnemiesInDb(nextList);
+    setEnemies(nextList);
+    engineRef.current?.updateRoster(nextList);
+
+    // Persist every imported monster (including sound clips) permanently to server .data/entities.json
+    for (const imp of parsed.enemies) {
+      void saveServerEntity(imp);
+    }
+
+    if (parsed.settings) {
+      const mergedSettings: GameSettings = { ...settings, ...(parsed.settings as Partial<GameSettings>) };
+      setSettings(mergedSettings);
+      saveSettings(mergedSettings);
+      engineRef.current?.updateSettings(mergedSettings);
+    }
+
+    if (parsed.clearedLevels) {
+      const validSet = new Set<string>(MAP_ORDER);
+      const mergedCleared = Array.from(
+        new Set<MapId>([
+          ...clearedRef.current,
+          ...parsed.clearedLevels.filter((id) => validSet.has(id)),
+        ]),
+      );
+      setClearedLevels(mergedCleared);
+      saveClearedLevels(mergedCleared);
+    }
+
+    for (const [mapKey, sec] of Object.entries(parsed.bestSurvival)) {
+      setBestSurvivalTime(mapKey, sec);
+    }
+    if (Object.keys(parsed.bestEscape).length > 0) {
+      for (const [mapKey, sec] of Object.entries(parsed.bestEscape)) {
+        setBestEscapeTime(mapKey, sec);
+      }
+      setEscapeBestTimes((prev) => ({ ...prev, ...parsed.bestEscape }));
+    }
+
+    const monsterLabel = parsed.enemies.length === 1 ? 'monster' : 'monsters';
+    const clipLabel = parsed.totalClips === 1 ? 'sound clip' : 'sound clips';
+    return `Restored ${parsed.enemies.length} ${monsterLabel} (${parsed.totalClips} ${clipLabel}) and saved permanently.`;
+  }, [settings]);
+
+  const openNearbyPuzzle = useCallback(() => {
+    const np = hudRef.current.nearbyPuzzle;
+    if (!np) return;
+    setActivePuzzle(np);
+    engineRef.current?.setPuzzleModalActive(np.id);
+  }, []);
+
   const handlePauseToggle = useCallback((paused: boolean) => {
     engineRef.current?.setPaused(paused);
     setScreenState(paused ? 'paused' : 'playing');
@@ -415,6 +558,8 @@ export default function App() {
 
   const handleReturnToTitle = useCallback(() => {
     setActiveModal('none');
+    setActivePuzzle(null);
+    engineRef.current?.setPuzzleModalActive(null);
     setGameOverSnap(null);
     setVictorySnap(null);
     engineRef.current?.returnToTitle();
@@ -537,7 +682,7 @@ export default function App() {
           </div>
 
           {/* Main Asymmetric Left Lockup */}
-          <main className="relative z-10 flex-1 flex flex-col justify-center px-8 sm:px-14 max-w-xl pointer-events-auto">
+          <main className="relative z-10 flex-1 flex flex-col justify-center px-8 sm:px-14 max-w-2xl pointer-events-auto">
             <svg
               viewBox="0 0 380 86"
               className="w-72 sm:w-[360px] h-auto mb-3"
@@ -574,32 +719,50 @@ export default function App() {
             </svg>
 
             <p className="text-sm text-[#b8bcc4] max-w-md leading-relaxed mb-7">
-              Collect the keys, flip the power breakers, grab bonus VHS tapes, and outrun custom monsters across 12 Backrooms, Dreamcore, and Found Footage maps.
+              Collect the keys, flip the breakers, solve 6 types of terminal puzzles, and outrun or shoot custom monsters across 12 Backrooms, Dreamcore, and Found Footage maps.
             </p>
 
-            {/* Compact Game Mode Selector */}
-            <div className="flex flex-wrap items-center gap-1 p-1 bg-[#11141a]/88 border border-[#e8e6e1]/16 w-fit mb-5">
-              {(
-                [
-                  { id: 'escape', label: 'Escape' },
-                  { id: 'survival', label: 'Survival' },
-                  { id: 'endless', label: 'Endless Chase' },
-                  { id: 'custom', label: 'Custom Hunt' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => setSelectedMode(m.id)}
-                  className={`px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
-                    selectedMode === m.id
-                      ? 'bg-[#e8e6e1] text-[#0b0d10]'
-                      : 'text-[#aeb4be] hover:text-[#e8e6e1]'
-                  }`}
-                >
-                  {m.label}
-                </button>
-              ))}
+            {/* Compact Game Mode Selector + Prominent Shooter Mode Toggle */}
+            <div className="flex flex-wrap items-center gap-2 mb-5">
+              <div className="flex items-center gap-1 p-1 bg-[#11141a]/88 border border-[#e8e6e1]/16 w-fit">
+                {(
+                  [
+                    { id: 'escape', label: 'Escape' },
+                    { id: 'survival', label: 'Survival' },
+                    { id: 'endless', label: 'Endless Chase' },
+                    { id: 'custom', label: 'Custom Hunt' },
+                  ] as const
+                ).map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setSelectedMode(m.id)}
+                    className={`px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap ${
+                      selectedMode === m.id
+                        ? 'bg-[#e8e6e1] text-[#0b0d10]'
+                        : 'text-[#aeb4be] hover:text-[#e8e6e1]'
+                    }`}
+                  >
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                type="button"
+                data-testid="shooter-toggle"
+                onClick={() =>
+                  handleSettingsChange({ ...settings, shooterEnabled: !settings.shooterEnabled })
+                }
+                className={`flex items-center gap-1.5 px-3 py-2 border text-xs font-semibold tracking-wide transition-colors cursor-pointer whitespace-nowrap ${
+                  settings.shooterEnabled
+                    ? 'bg-[#2a120a]/95 border-[#ff7043] text-[#ffbe99] shadow-[0_0_16px_rgba(255,112,67,0.28)]'
+                    : 'bg-[#11141a]/88 border-[#e8e6e1]/16 text-[#aeb4be] hover:border-[#e8e6e1]/45 hover:text-[#e8e6e1]'
+                }`}
+              >
+                <Crosshair className="w-3.5 h-3.5" />
+                <span>Shooter: {settings.shooterEnabled ? 'ON' : 'OFF'}</span>
+              </button>
             </div>
 
             {/* Primary Play CTA */}
@@ -691,11 +854,32 @@ export default function App() {
           mapId={selectedMap}
           mode={selectedMode}
           muted={settings.muted}
+          showFps={settings.showFps}
           glitchIntensity={settings.glitchIntensity}
           onToggleMute={() => handleSettingsChange({ ...settings, muted: !settings.muted })}
           onPause={() => handlePauseToggle(true)}
           onRestart={() => startSinglePlayer(selectedMode)}
           onLockPointer={() => engineRef.current?.requestPointerLock()}
+          onOpenPuzzle={openNearbyPuzzle}
+          onSelectWeapon={(id) => engineRef.current?.selectWeapon(id)}
+        />
+      )}
+
+      {/* IN-MAP PUZZLE TERMINAL */}
+      {screenState === 'playing' && activePuzzle && (
+        <PuzzleModal
+          puzzleId={activePuzzle.id}
+          kind={activePuzzle.kind}
+          levelNumber={MAP_THEMES[selectedMap].levelNumber}
+          onSolve={(id) => {
+            engineRef.current?.completePuzzle(id);
+            setActivePuzzle(null);
+          }}
+          onTick={(pitch) => engineRef.current?.playPuzzleTick(pitch)}
+          onClose={() => {
+            engineRef.current?.setPuzzleModalActive(null);
+            setActivePuzzle(null);
+          }}
         />
       )}
 
@@ -735,6 +919,8 @@ export default function App() {
           onSaveEnemy={handleSaveEnemy}
           onDeleteEnemy={handleDeleteEnemy}
           onToggleEnemy={handleToggleEnemy}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
           onClose={() => setActiveModal('none')}
         />
       )}
@@ -840,6 +1026,8 @@ export default function App() {
         <SettingsModal
           settings={settings}
           onChange={handleSettingsChange}
+          onExportBackup={handleExportBackup}
+          onImportBackup={handleImportBackup}
           onClose={() => setActiveModal('none')}
         />
       )}

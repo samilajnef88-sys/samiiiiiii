@@ -448,6 +448,177 @@ export function getBestSurvivalTime(mapId: string): number {
   }
 }
 
+export interface GameBackupPayload {
+  format: 'friends-exe-backup';
+  version: 1;
+  exportedAt: string;
+  enemies: CustomEnemy[];
+  settings?: Record<string, unknown>;
+  clearedLevels?: MapId[];
+  bestSurvival?: Record<string, number>;
+  bestEscape?: Record<string, number>;
+}
+
+export function buildBackupPayload(
+  enemies: CustomEnemy[],
+  settings?: Record<string, unknown>,
+  clearedLevels?: MapId[],
+): GameBackupPayload {
+  const bestSurvival: Record<string, number> = {};
+  const bestEscape: Record<string, number> = {};
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      if (k.startsWith(LS_BEST_PREFIX)) {
+        const val = parseFloat(localStorage.getItem(k) || '0');
+        if (Number.isFinite(val) && val > 0) bestSurvival[k.slice(LS_BEST_PREFIX.length)] = val;
+      } else if (k.startsWith(LS_BEST_ESC_PREFIX)) {
+        const val = parseFloat(localStorage.getItem(k) || '0');
+        if (Number.isFinite(val) && val > 0) bestEscape[k.slice(LS_BEST_ESC_PREFIX.length)] = val;
+      }
+    }
+  } catch {
+    // ignore storage access issues
+  }
+
+  return {
+    format: 'friends-exe-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    enemies,
+    ...(settings ? { settings } : {}),
+    ...(clearedLevels ? { clearedLevels } : {}),
+    bestSurvival,
+    bestEscape,
+  };
+}
+
+export function downloadBackupFile(payload: GameBackupPayload): string {
+  const dateStr = new Date().toISOString().slice(0, 10);
+  const filename = `friends-exe-backup-${dateStr}.json`;
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
+}
+
+export function parseAndValidateBackupJson(rawText: string): {
+  enemies: CustomEnemy[];
+  settings?: Record<string, unknown>;
+  clearedLevels?: MapId[];
+  bestSurvival: Record<string, number>;
+  bestEscape: Record<string, number>;
+  totalClips: number;
+} {
+  const parsed = JSON.parse(rawText) as Record<string, unknown>;
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error('Backup file must be a JSON object.');
+  }
+
+  const rawList = Array.isArray(parsed.enemies)
+    ? parsed.enemies
+    : Array.isArray(parsed)
+      ? (parsed as unknown[])
+      : null;
+  if (!rawList) {
+    throw new Error('Backup file does not contain a valid monsters list.');
+  }
+
+  const enemies: CustomEnemy[] = [];
+  let totalClips = 0;
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = String(r.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+    const name = String(r.name || '').trim().slice(0, 40);
+    const imageDataUrl = typeof r.imageDataUrl === 'string' ? r.imageDataUrl : '';
+    if (!id || !name || !/^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(imageDataUrl)) {
+      continue;
+    }
+
+    const orig =
+      typeof r.originalImageDataUrl === 'string' &&
+      /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(r.originalImageDataUrl)
+        ? r.originalImageDataUrl
+        : undefined;
+
+    const rawClips = Array.isArray(r.soundClips) ? r.soundClips.slice(0, 10) : [];
+    const soundClips = [];
+    for (const c of rawClips) {
+      if (!c || typeof c !== 'object') continue;
+      const cr = c as Record<string, unknown>;
+      const cid = String(cr.id || '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+      const cname = String(cr.name || 'clip').trim().slice(0, 80);
+      const cdata = typeof cr.dataUrl === 'string' ? cr.dataUrl : '';
+      const cmime = String(cr.mimeType || 'audio/mpeg').trim().slice(0, 40);
+      if (!cid || !/^data:(audio|video\/webm)/i.test(cdata)) continue;
+      soundClips.push({ id: cid, name: cname, dataUrl: cdata, mimeType: cmime });
+    }
+    totalClips += soundClips.length;
+
+    const archetype =
+      r.archetype === 'stalker' || r.archetype === 'flanker' ? r.archetype : 'chaser';
+    const now = Date.now();
+    enemies.push({
+      id,
+      name,
+      imageDataUrl,
+      ...(orig ? { originalImageDataUrl: orig } : {}),
+      cropFocusX: Number.isFinite(Number(r.cropFocusX)) ? Math.max(0, Math.min(1, Number(r.cropFocusX))) : 0.5,
+      cropFocusY: Number.isFinite(Number(r.cropFocusY)) ? Math.max(0, Math.min(1, Number(r.cropFocusY))) : 0.5,
+      cropZoom: Number.isFinite(Number(r.cropZoom)) ? Math.max(0.5, Math.min(4, Number(r.cropZoom))) : 1,
+      speedMultiplier: Number.isFinite(Number(r.speedMultiplier)) ? Math.max(0.4, Math.min(2, Number(r.speedMultiplier))) : 1,
+      archetype,
+      enabled: typeof r.enabled === 'boolean' ? r.enabled : true,
+      isPreset: Boolean(r.isPreset),
+      accentColor:
+        typeof r.accentColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(r.accentColor)
+          ? r.accentColor
+          : '#d92632',
+      soundPitch: Number.isFinite(Number(r.soundPitch)) ? Math.max(0.5, Math.min(1.8, Number(r.soundPitch))) : 1,
+      soundClips,
+      soundNames: soundClips.map((c) => c.name),
+      soundIntervalSec: Number.isFinite(Number(r.soundIntervalSec))
+        ? Math.max(1.5, Math.min(12, Number(r.soundIntervalSec)))
+        : 4.5,
+      createdAt: Number.isFinite(Number(r.createdAt)) ? Number(r.createdAt) : now,
+      updatedAt: Number.isFinite(Number(r.updatedAt)) ? Number(r.updatedAt) : now,
+    });
+  }
+
+  const bestSurvival: Record<string, number> = {};
+  if (parsed.bestSurvival && typeof parsed.bestSurvival === 'object') {
+    for (const [k, v] of Object.entries(parsed.bestSurvival as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) bestSurvival[k] = n;
+    }
+  }
+  const bestEscape: Record<string, number> = {};
+  if (parsed.bestEscape && typeof parsed.bestEscape === 'object') {
+    for (const [k, v] of Object.entries(parsed.bestEscape as Record<string, unknown>)) {
+      const n = Number(v);
+      if (Number.isFinite(n) && n > 0) bestEscape[k] = n;
+    }
+  }
+
+  return {
+    enemies,
+    settings: parsed.settings && typeof parsed.settings === 'object' ? (parsed.settings as Record<string, unknown>) : undefined,
+    clearedLevels: Array.isArray(parsed.clearedLevels) ? (parsed.clearedLevels as MapId[]) : undefined,
+    bestSurvival,
+    bestEscape,
+    totalClips,
+  };
+}
+
 export function setBestSurvivalTime(mapId: string, seconds: number): void {
   try {
     localStorage.setItem(`${LS_BEST_PREFIX}${mapId}`, seconds.toFixed(2));

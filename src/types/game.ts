@@ -119,6 +119,18 @@ export interface CustomEnemy {
   updatedAt: number;
 }
 
+export type PuzzleKind = 'keypad' | 'circuit' | 'sequence' | 'wires' | 'frequency' | 'lights';
+
+export type WeaponId = 'pistol' | 'shotgun' | 'smg';
+
+export type HitMarkerKind = 'none' | 'hit' | 'crit' | 'kill';
+
+export interface ActivePuzzlePrompt {
+  id: string;
+  kind: PuzzleKind;
+  label: string;
+}
+
 export interface GameSettings {
   mouseSensitivity: number; // 0.3 - 2.5
   fov: number; // 65 - 100
@@ -127,6 +139,8 @@ export interface GameSettings {
   glitchIntensity: number; // 0 - 1
   invertY: boolean;
   headBob: boolean;
+  showFps: boolean;
+  shooterEnabled: boolean;
   difficulty: DifficultyLevel;
   graphicsQuality: GraphicsQuality;
 }
@@ -187,6 +201,8 @@ export const DEFAULT_SETTINGS: GameSettings = {
   glitchIntensity: 0.85,
   invertY: false,
   headBob: true,
+  showFps: true,
+  shooterEnabled: false,
   difficulty: 'normal',
   graphicsQuality: 'medium',
 };
@@ -199,10 +215,14 @@ export interface GameOverSnapshot {
   difficulty: DifficultyLevel;
   enemyCount: number;
   closeCalls: number;
+  kills: number;
+  headshots: number;
   keysCollected: number;
   keysRequired: number;
   breakersFlipped: number;
   breakersRequired: number;
+  puzzlesSolved: number;
+  puzzlesRequired: number;
   tapeCollected: boolean;
   killerName: string;
   killerImageDataUrl: string;
@@ -220,8 +240,12 @@ export interface VictorySnapshot {
   keysRequired: number;
   breakersFlipped: number;
   breakersRequired: number;
+  puzzlesSolved: number;
+  puzzlesRequired: number;
   tapeCollected: boolean;
   closeCalls: number;
+  kills: number;
+  headshots: number;
   difficulty: DifficultyLevel;
   isNewRecord: boolean;
 }
@@ -248,18 +272,37 @@ export interface HudSnapshot {
   threatBlipAngles: RadarBlip[];
   keyBlips: RadarBlip[];
   breakerBlips: RadarBlip[];
+  puzzleBlips: RadarBlip[];
   tapeBlip: RadarBlip | null;
   doorBlip: RadarBlip | null;
   keysCollected: number;
   keysRequired: number;
   breakersFlipped: number;
   breakersRequired: number;
+  puzzlesSolved: number;
+  puzzlesRequired: number;
+  nearbyPuzzle: ActivePuzzlePrompt | null;
   tapeCollected: boolean;
   doorUnlocked: boolean;
   pickupToast: string;
   closeCalls: number;
   nextWaveIn: number;
   multiplayerCount: number;
+  fps: number;
+  shooterEnabled: boolean;
+  activeWeaponId: WeaponId;
+  activeWeaponName: string;
+  magAmmo: number;
+  magSize: number;
+  reserveAmmo: number;
+  isReloading: boolean;
+  reloadProgress: number;
+  isAiming: boolean;
+  crosshairSpread: number;
+  hitMarkerKind: HitMarkerKind;
+  kills: number;
+  headshots: number;
+  ammoBlips: RadarBlip[];
 }
 
 export interface MapThemeMeta {

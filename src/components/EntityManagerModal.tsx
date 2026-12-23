@@ -1,6 +1,7 @@
 import { useRef, useState, useEffect, type ChangeEvent, type DragEvent } from 'react';
 import {
   Upload,
+  Download,
   X,
   Trash2,
   Edit3,
@@ -18,6 +19,8 @@ interface EntityManagerModalProps {
   onSaveEnemy: (enemy: CustomEnemy) => Promise<void>;
   onDeleteEnemy: (id: string) => Promise<void>;
   onToggleEnemy: (enemy: CustomEnemy) => Promise<void>;
+  onExportBackup: () => string;
+  onImportBackup: (file: File) => Promise<string>;
   onClose: () => void;
 }
 
@@ -42,10 +45,13 @@ export function EntityManagerModal({
   onSaveEnemy,
   onDeleteEnemy,
   onToggleEnemy,
+  onExportBackup,
+  onImportBackup,
   onClose,
 }: EntityManagerModalProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const audioInputRef = useRef<HTMLInputElement | null>(null);
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -64,6 +70,8 @@ export function EntityManagerModal({
   const [playingClipId, setPlayingClipId] = useState<string | null>(null);
 
   const [error, setError] = useState<string | null>(null);
+  const [backupNotice, setBackupNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [importingBackup, setImportingBackup] = useState(false);
   const [saving, setSaving] = useState(false);
   const [dragActive, setDragActive] = useState(false);
 
@@ -291,29 +299,99 @@ export function EntityManagerModal({
     >
       <div className="w-full max-w-5xl max-h-[90vh] bg-[#101318] border border-[#e8e6e1]/18 flex flex-col overflow-hidden">
         {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-[#e8e6e1]/12 shrink-0">
-          <div>
+        <div className="flex items-center justify-between gap-4 px-6 py-4 border-b border-[#e8e6e1]/12 shrink-0">
+          <div className="min-w-0">
             <div className="flex items-center gap-2.5">
-              <h2 className="font-display text-2xl font-semibold tracking-wide text-[#e8e6e1]">
+              <h2 className="font-display text-2xl font-semibold tracking-wide text-[#e8e6e1] whitespace-nowrap">
                 Entity Roster
               </h2>
-              <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider bg-[#26d975]/16 border border-[#26d975]/45 text-[#7dffb3]">
+              <span className="px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider bg-[#26d975]/16 border border-[#26d975]/45 text-[#7dffb3] shrink-0">
                 Open to All
               </span>
             </div>
-            <p className="text-xs text-[#9096a0] mt-0.5">
-              Anyone can upload friend photos and multiple random chase voice clips. Media is stored locally in IndexedDB.
+            <p className="text-xs text-[#9096a0] mt-0.5 truncate">
+              Monsters and sounds save permanently. Use backups to export or restore.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close entity manager"
-            className="w-9 h-9 flex items-center justify-center border border-[#e8e6e1]/18 text-[#c8ccd2] hover:text-white hover:border-[#e8e6e1]/45 cursor-pointer"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <input
+              ref={backupInputRef}
+              type="file"
+              accept=".json,application/json"
+              className="hidden"
+              aria-label="Upload backup JSON file"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setImportingBackup(true);
+                setBackupNotice(null);
+                onImportBackup(file)
+                  .then((msg) => setBackupNotice({ kind: 'ok', text: msg }))
+                  .catch((err) =>
+                    setBackupNotice({
+                      kind: 'err',
+                      text: err instanceof Error ? err.message : 'Failed to import backup.',
+                    }),
+                  )
+                  .finally(() => setImportingBackup(false));
+              }}
+            />
+            <button
+              type="button"
+              data-testid="export-backup-btn"
+              onClick={() => {
+                try {
+                  const filename = onExportBackup();
+                  setBackupNotice({ kind: 'ok', text: `Downloaded ${filename} with all monsters & sounds.` });
+                } catch {
+                  setBackupNotice({ kind: 'err', text: 'Could not generate backup file.' });
+                }
+              }}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#161b23] border border-[#e8e6e1]/20 hover:border-[#e8e6e1]/50 text-xs font-medium text-[#e8e6e1] cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5 text-[#7dffb3]" />
+              <span>Download Backup</span>
+            </button>
+            <button
+              type="button"
+              data-testid="import-backup-btn"
+              disabled={importingBackup}
+              onClick={() => backupInputRef.current?.click()}
+              className="flex items-center gap-1.5 px-3 py-2 bg-[#161b23] border border-[#e8e6e1]/20 hover:border-[#e8e6e1]/50 disabled:opacity-50 text-xs font-medium text-[#e8e6e1] cursor-pointer whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5 text-[#86f2ff]" />
+              <span>{importingBackup ? 'Restoring...' : 'Upload Backup'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close entity manager"
+              className="w-9 h-9 flex items-center justify-center border border-[#e8e6e1]/18 text-[#c8ccd2] hover:text-white hover:border-[#e8e6e1]/45 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
+
+        {backupNotice && (
+          <div
+            className={`px-6 py-2 text-xs font-medium border-b shrink-0 flex items-center justify-between ${
+              backupNotice.kind === 'ok'
+                ? 'bg-[#0e291b]/90 border-[#26d975]/40 text-[#7dffb3]'
+                : 'bg-[#2a1215]/90 border-[#d92632]/50 text-[#ff8b91]'
+            }`}
+          >
+            <span>{backupNotice.text}</span>
+            <button
+              type="button"
+              onClick={() => setBackupNotice(null)}
+              className="text-[11px] opacity-80 hover:opacity-100 cursor-pointer"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
         {/* Body */}
         <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-y-auto horror-scroll">

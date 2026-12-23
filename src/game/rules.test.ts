@@ -21,7 +21,32 @@ import {
   type PlayerKinematics,
 } from './rules';
 import { DIFFICULTY_CONFIGS, type CustomEnemy } from '../types/game';
-import { mergeEntityRosters } from '../utils/enemyStorage';
+import { mergeEntityRosters, parseAndValidateBackupJson } from '../utils/enemyStorage';
+import {
+  evaluateCircuitGrid,
+  evaluateFrequencyMatch,
+  evaluateKeypadGuess,
+  generateCircuitPuzzle,
+  generateFrequencyPuzzle,
+  generateKeypadPuzzle,
+  generateLightsPuzzle,
+  generateSignalSequence,
+  generateWirePatchPuzzle,
+  getPuzzleKindForLevel,
+  isCircuitSolved,
+  isLightsSolved,
+  isWirePatchSolved,
+  toggleLightsCell,
+} from './puzzles';
+import {
+  WEAPONS,
+  WEAPON_ORDER,
+  applyReload,
+  computeBulletDamage,
+  computeDynamicCrosshairSpreadPx,
+  computeEnemyMaxHp,
+  createInitialAmmoMap,
+} from './weapons';
 
 test('all twelve expanded maps parse cleanly with uniform rows, larger arenas, reachable objectives, and enemy spawns', () => {
   assert.equal(MAP_ORDER.length, 12, 'expected 12 levels including Backrooms, Dreamcore, Arcade, Subway, Library, and Bunker');
@@ -42,6 +67,7 @@ test('all twelve expanded maps parse cleanly with uniform rows, larger arenas, r
     assert.ok(grid.enemySpawns.length >= 6, `${mapId} has at least 6 enemy spawns after expansion`);
     assert.ok(grid.keyTiles.length >= 3, `${mapId} has at least 3 collectible keys`);
     assert.ok(grid.breakerTiles.length >= 2, `${mapId} has at least 2 power breakers`);
+    assert.ok(grid.puzzleTiles.length >= 3, `${mapId} has at least 3 interactive puzzle terminals`);
     assert.ok(grid.tapeTile !== null, `${mapId} has a bonus signal tape`);
     assert.equal(
       isSolidCell(grid, grid.doorTile.col, grid.doorTile.row),
@@ -57,6 +83,11 @@ test('all twelve expanded maps parse cleanly with uniform rows, larger arenas, r
       assert.equal(isSolidCell(grid, bt.col, bt.row), false, `${mapId} breaker tile must be open`);
       const bPath = findGridPath(grid, grid.spawnTile, bt, 3000);
       assert.ok(bPath.length > 0, `${mapId} breaker (${bt.col},${bt.row}) must be reachable`);
+    }
+    for (const pt of grid.puzzleTiles) {
+      assert.equal(isSolidCell(grid, pt.col, pt.row), false, `${mapId} puzzle tile must be open`);
+      const pPath = findGridPath(grid, grid.spawnTile, pt, 3000);
+      assert.ok(pPath.length > 0, `${mapId} puzzle terminal (${pt.col},${pt.row}) must be reachable`);
     }
     if (grid.tapeTile) {
       assert.equal(isSolidCell(grid, grid.tapeTile.col, grid.tapeTile.row), false, `${mapId} tape tile must be open`);
@@ -266,4 +297,209 @@ test('danger level, difficulty ramp, and survival clock formatting behave predic
   assert.ok(computeDangerLevel(10) > 0.5 && computeDangerLevel(10) < 0.8);
   assert.ok(computeDifficultyRamp(5) < computeDifficultyRamp(120));
   assert.equal(formatSurvivalTime(65.4), '01:05.4');
+});
+
+test('in-map puzzle generators and validators cover all 6 puzzle types', () => {
+  assert.equal(getPuzzleKindForLevel(1), 'keypad');
+  assert.equal(getPuzzleKindForLevel(2), 'circuit');
+  assert.equal(getPuzzleKindForLevel(3), 'sequence');
+  assert.equal(getPuzzleKindForLevel(4), 'wires');
+  assert.equal(getPuzzleKindForLevel(5), 'frequency');
+  assert.equal(getPuzzleKindForLevel(6), 'lights');
+  assert.equal(getPuzzleKindForLevel(7), 'keypad');
+
+  // Keypad Mastermind evaluation
+  const kp = generateKeypadPuzzle(42);
+  assert.equal(kp.targetCode.length, 4);
+  assert.equal(new Set(kp.targetCode.split('')).size, 4, 'keypad digits are unique');
+  const exactRes = evaluateKeypadGuess(kp.targetCode, kp.targetCode);
+  assert.equal(exactRes.solved, true);
+  assert.deepEqual(exactRes.feedback, ['exact', 'exact', 'exact', 'exact']);
+
+  const partial = evaluateKeypadGuess('1234', '1499');
+  assert.equal(partial.solved, false);
+  assert.deepEqual(partial.feedback, ['exact', 'present', 'miss', 'miss']);
+
+  // Circuit puzzle starts unsolved and can be solved by rotating tiles
+  for (let seed = 1; seed <= 12; seed++) {
+    const grid = generateCircuitPuzzle(seed);
+    assert.equal(isCircuitSolved(grid), false, `circuit seed ${seed} must start unsolved`);
+    // Brute-force check that a valid solution exists via cell rotations along the 5-tile path
+    const copy = grid.map((row) => row.map((c) => ({ ...c })));
+    let found = false;
+    // Variant 0 uses (1,0),(0,0),(0,1),(0,2),(1,2); Variant 1 uses (1,0),(2,0),(2,1),(1,1),(1,2)
+    const paths = [
+      [[1, 0], [0, 0], [0, 1], [0, 2], [1, 2]],
+      [[1, 0], [2, 0], [2, 1], [1, 1], [1, 2]],
+    ];
+    for (const p of paths) {
+      if (found) break;
+      const testSolve = (idx: number) => {
+        if (found) return;
+        if (idx === p.length) {
+          if (evaluateCircuitGrid(copy).solved) found = true;
+          return;
+        }
+        const [r, c] = p[idx];
+        const orig = copy[r][c].rotation;
+        for (let rot = 0; rot < 4; rot++) {
+          copy[r][c].rotation = rot;
+          testSolve(idx + 1);
+          if (found) return;
+        }
+        copy[r][c].rotation = orig;
+      };
+      testSolve(0);
+    }
+    assert.equal(found, true, `circuit seed ${seed} must have a reachable rotation solution`);
+  }
+
+  // Signal lock sequence has exact length and no immediate duplicates
+  const seq = generateSignalSequence(99, 5);
+  assert.equal(seq.length, 5);
+  for (let i = 1; i < seq.length; i++) {
+    assert.notEqual(seq[i], seq[i - 1], 'sequence should not repeat identical consecutive pads');
+  }
+
+  // Wire patch panel is never identity and validates exact color pairing
+  for (let seed = 1; seed <= 10; seed++) {
+    const wp = generateWirePatchPuzzle(seed);
+    assert.equal(wp.rightOrder.length, 4);
+    assert.equal(new Set(wp.rightOrder).size, 4, 'wire slots contain each color once');
+    assert.equal(
+      wp.rightOrder.every((v, i) => v === i),
+      false,
+      `wire patch seed ${seed} should not start trivially straight`,
+    );
+    const solvedConn: Record<number, number> = {};
+    wp.rightOrder.forEach((colorIdx, slot) => {
+      solvedConn[colorIdx] = slot;
+    });
+    assert.equal(isWirePatchSolved(solvedConn, wp.rightOrder), true);
+    assert.equal(isWirePatchSolved({}, wp.rightOrder), false);
+  }
+
+  // Frequency tuner evaluates exact match and drift accurately
+  const target = generateFrequencyPuzzle(17);
+  assert.equal(evaluateFrequencyMatch(target, target).solved, true);
+  assert.equal(evaluateFrequencyMatch(target, target).accuracy, 1);
+  const farCurrent = { amp: target.amp > 55 ? 20 : 90, freq: target.freq > 3 ? 1 : 6, phase: target.phase > 50 ? 0 : 100 };
+  assert.equal(evaluateFrequencyMatch(target, farCurrent).solved, false);
+  assert.ok(evaluateFrequencyMatch(target, farCurrent).accuracy < 0.5);
+
+  // Power Matrix (Lights Out) starts unsolved and toggles orthogonal neighbors cleanly
+  for (let seed = 1; seed <= 10; seed++) {
+    const board = generateLightsPuzzle(seed);
+    assert.equal(board.length, 3);
+    assert.equal(isLightsSolved(board), false, `lights seed ${seed} must start unsolved`);
+  }
+  const allOn = [
+    [true, true, true],
+    [true, true, true],
+    [true, true, true],
+  ];
+  const toggled = toggleLightsCell(allOn, 1, 1);
+  assert.equal(toggled[1][1], false);
+  assert.equal(toggled[0][1], false);
+  assert.equal(toggled[2][1], false);
+  assert.equal(toggled[1][0], false);
+  assert.equal(toggled[1][2], false);
+  assert.equal(toggled[0][0], true, 'corner diagonal must remain untouched');
+  const toggledBack = toggleLightsCell(toggled, 1, 1);
+  assert.equal(isLightsSolved(toggledBack), true, 'toggling same cell twice restores solved board');
+});
+
+test('shooter weapon math handles ammo initialization, reloads, headshots, falloff, and ADS spread', () => {
+  assert.deepEqual(WEAPON_ORDER, ['pistol', 'shotgun', 'smg']);
+  const ammo = createInitialAmmoMap();
+  assert.equal(ammo.pistol.mag, WEAPONS.pistol.magSize);
+  assert.equal(ammo.shotgun.reserve, WEAPONS.shotgun.startingReserve);
+  assert.equal(ammo.smg.mag, WEAPONS.smg.magSize);
+
+  const partial = applyReload({ mag: 4, reserve: 5 }, WEAPONS.pistol.magSize);
+  assert.equal(partial.reloaded, 5);
+  assert.equal(partial.next.mag, 9);
+  assert.equal(partial.next.reserve, 0);
+
+  const full = applyReload({ mag: 2, reserve: 40 }, WEAPONS.pistol.magSize);
+  assert.equal(full.reloaded, 10);
+  assert.equal(full.next.mag, 12);
+  assert.equal(full.next.reserve, 30);
+
+  assert.ok(computeEnemyMaxHp('nightmare', 'chaser') > computeEnemyMaxHp('normal', 'chaser'));
+  assert.ok(computeEnemyMaxHp('normal', 'chaser') > computeEnemyMaxHp('easy', 'chaser'));
+  assert.ok(computeEnemyMaxHp('normal', 'chaser') > computeEnemyMaxHp('normal', 'flanker'));
+
+  const bodyClose = computeBulletDamage(WEAPONS.pistol, 5, false);
+  const headClose = computeBulletDamage(WEAPONS.pistol, 5, true);
+  assert.equal(bodyClose, WEAPONS.pistol.damage);
+  assert.equal(headClose, Math.round(WEAPONS.pistol.damage * 1.75));
+
+  const bodyFar = computeBulletDamage(WEAPONS.shotgun, 200, false);
+  assert.equal(bodyFar, Math.round(WEAPONS.shotgun.damage * 0.45), 'falloff clamps at 45%');
+
+  const hipSpread = computeDynamicCrosshairSpreadPx(WEAPONS.shotgun, false, 6, 0.5);
+  const adsSpread = computeDynamicCrosshairSpreadPx(WEAPONS.shotgun, true, 6, 0.5);
+  assert.ok(adsSpread < hipSpread, 'ADS aiming tightens crosshair spread');
+});
+
+test('backup JSON parser preserves monsters and sound clips while dropping unsafe media URLs', () => {
+  const validPayload = {
+    format: 'friends-exe-backup',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    enemies: [
+      {
+        id: 'custom-dave',
+        name: 'Dave',
+        imageDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+        originalImageDataUrl: 'data:image/webp;base64,UklGRg==',
+        cropFocusX: 0.4,
+        cropFocusY: 0.3,
+        cropZoom: 1.5,
+        speedMultiplier: 1.2,
+        archetype: 'flanker',
+        enabled: true,
+        accentColor: '#5fa4ad',
+        soundPitch: 0.85,
+        soundClips: [
+          {
+            id: 'clip-1',
+            name: 'Hey!',
+            dataUrl: 'data:audio/mpeg;base64,SUQz',
+            mimeType: 'audio/mpeg',
+          },
+          {
+            id: 'bad-clip',
+            name: 'Evil',
+            dataUrl: 'javascript:alert(1)',
+            mimeType: 'audio/mpeg',
+          },
+        ],
+        soundIntervalSec: 3.5,
+      },
+      {
+        id: 'bad-img',
+        name: 'Invalid',
+        imageDataUrl: 'https://evil.example/a.png',
+      },
+    ],
+    settings: { showFps: false, graphicsQuality: 'high' },
+    clearedLevels: ['backrooms', 'poolrooms'],
+    bestSurvival: { backrooms: 120.5 },
+    bestEscape: { backrooms: 64.2 },
+  };
+
+  const parsed = parseAndValidateBackupJson(JSON.stringify(validPayload));
+  assert.equal(parsed.enemies.length, 1, 'drops enemy with invalid non-data image URL');
+  assert.equal(parsed.enemies[0].id, 'custom-dave');
+  assert.equal(parsed.enemies[0].soundClips?.length, 1, 'preserves valid audio clip and drops unsafe clip');
+  assert.equal(parsed.totalClips, 1);
+  assert.equal(parsed.bestSurvival.backrooms, 120.5);
+  assert.equal(parsed.bestEscape.backrooms, 64.2);
+  assert.deepEqual(parsed.clearedLevels, ['backrooms', 'poolrooms']);
+  assert.equal(parsed.settings?.showFps, false);
+
+  assert.throws(() => parseAndValidateBackupJson('not json'));
+  assert.throws(() => parseAndValidateBackupJson('{"foo":"bar"}'));
 });

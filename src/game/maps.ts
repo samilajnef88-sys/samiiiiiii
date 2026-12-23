@@ -10,6 +10,7 @@ import type { MapId, MapThemeMeta } from '../types/game';
  *  'O' = composite prop / pillar obstacle
  *  'K' = collectible Key / Fuse / Relic needed to unlock the Escape Door
  *  'S' = Power Breaker Switch needed to restore power to the Escape Door
+ *  'X' = Interactive Puzzle Terminal (Keypad / Circuit / Signal Lock)
  *  'T' = optional Bonus VHS Signal Tape relic
  *  'D' = Escape Door exit portal
  */
@@ -24,6 +25,7 @@ export interface MapGridDefinition {
   propTiles: Array<{ col: number; row: number }>;
   keyTiles: Array<{ col: number; row: number }>;
   breakerTiles: Array<{ col: number; row: number }>;
+  puzzleTiles: Array<{ col: number; row: number }>;
   tapeTile: { col: number; row: number } | null;
   doorTile: { col: number; row: number };
 }
@@ -702,6 +704,25 @@ function expandMapRing(base: string[]): string[] {
   grid[1][1] = 'E';
   grid[outH - 2][outW - 2] = 'E';
 
+  // Place 3 interactive Puzzle Terminals ('X') across opposite outer corridors
+  // so every level offers a varied trio of puzzles to solve!
+  const puzzleCandidates: Array<[number, number]> = [
+    [outH - 2, midC - 2],
+    [1, midC + 2],
+    [midR, 1],
+    [midR, outW - 2],
+    [outH - 2, midC + 4],
+    [1, midC - 4],
+  ];
+  let placedPuzzles = 0;
+  for (const [pr, pc] of puzzleCandidates) {
+    if (placedPuzzles >= 3) break;
+    if (grid[pr]?.[pc] === '.') {
+      grid[pr][pc] = 'X';
+      placedPuzzles += 1;
+    }
+  }
+
   return grid.map((row) => row.join(''));
 }
 
@@ -852,6 +873,7 @@ export function parseMapGrid(mapId: MapId): MapGridDefinition {
   const propTiles: Array<{ col: number; row: number }> = [];
   const keyTiles: Array<{ col: number; row: number }> = [];
   const breakerTiles: Array<{ col: number; row: number }> = [];
+  const puzzleTiles: Array<{ col: number; row: number }> = [];
   let tapeTile: { col: number; row: number } | null = null;
   let doorTile = { col: Math.floor(width / 2), row: 1 };
 
@@ -871,6 +893,8 @@ export function parseMapGrid(mapId: MapId): MapGridDefinition {
         keyTiles.push({ col, row });
       } else if (ch === 'S') {
         breakerTiles.push({ col, row });
+      } else if (ch === 'X') {
+        puzzleTiles.push({ col, row });
       } else if (ch === 'T') {
         tapeTile = { col, row };
       } else if (ch === 'D') {
@@ -890,6 +914,7 @@ export function parseMapGrid(mapId: MapId): MapGridDefinition {
     propTiles,
     keyTiles,
     breakerTiles,
+    puzzleTiles,
     tapeTile,
     doorTile,
   };
@@ -949,6 +974,10 @@ export function getSolidColliders(grid: MapGridDefinition): AABB2D[] {
         // Breaker switch console physical cabinet (0.95 x 0.56)
         const { x, z } = tileToWorld(grid, col, row);
         boxes.push({ minX: x - 0.48, maxX: x + 0.48, minZ: z - 0.3, maxZ: z + 0.3 });
+      } else if (ch === 'X') {
+        // Interactive puzzle terminal desk console (1.1 x 0.72)
+        const { x, z } = tileToWorld(grid, col, row);
+        boxes.push({ minX: x - 0.55, maxX: x + 0.55, minZ: z - 0.36, maxZ: z + 0.36 });
       }
     }
   }

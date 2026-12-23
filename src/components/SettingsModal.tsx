@@ -1,9 +1,12 @@
-import { X } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Download, Upload, X } from 'lucide-react';
 import type { GameSettings, GraphicsQuality } from '../types/game';
 
 interface SettingsModalProps {
   settings: GameSettings;
   onChange: (next: GameSettings) => void;
+  onExportBackup?: () => string;
+  onImportBackup?: (file: File) => Promise<string>;
   onClose: () => void;
 }
 
@@ -13,7 +16,11 @@ const GRAPHICS_OPTIONS: Array<{ id: GraphicsQuality; label: string; desc: string
   { id: 'high', label: 'High', desc: 'Full shadows, dense dust' },
 ];
 
-export function SettingsModal({ settings, onChange, onClose }: SettingsModalProps) {
+export function SettingsModal({ settings, onChange, onExportBackup, onImportBackup, onClose }: SettingsModalProps) {
+  const backupInputRef = useRef<HTMLInputElement | null>(null);
+  const [backupStatus, setBackupStatus] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [restoring, setRestoring] = useState(false);
+
   const update = <K extends keyof GameSettings>(key: K, value: GameSettings[K]) => {
     onChange({ ...settings, [key]: value });
   };
@@ -135,6 +142,16 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
 
           <div className="flex flex-col gap-3 pt-2 border-t border-[#e8e6e1]/12 text-xs text-[#d6d4cf]">
             <label className="flex items-center justify-between cursor-pointer">
+              <span>Shooter Mode (Weapons & Aim)</span>
+              <input
+                type="checkbox"
+                data-testid="toggle-shooter"
+                checked={settings.shooterEnabled}
+                onChange={(e) => update('shooterEnabled', e.target.checked)}
+                className="w-4 h-4 accent-[#d92632]"
+              />
+            </label>
+            <label className="flex items-center justify-between cursor-pointer">
               <span>Mute Audio</span>
               <input
                 type="checkbox"
@@ -153,6 +170,16 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               />
             </label>
             <label className="flex items-center justify-between cursor-pointer">
+              <span>Show FPS Counter</span>
+              <input
+                type="checkbox"
+                data-testid="toggle-show-fps"
+                checked={settings.showFps}
+                onChange={(e) => update('showFps', e.target.checked)}
+                className="w-4 h-4 accent-[#d92632]"
+              />
+            </label>
+            <label className="flex items-center justify-between cursor-pointer">
               <span>Invert Mouse Y</span>
               <input
                 type="checkbox"
@@ -162,6 +189,70 @@ export function SettingsModal({ settings, onChange, onClose }: SettingsModalProp
               />
             </label>
           </div>
+
+          {onExportBackup && onImportBackup && (
+            <div className="flex flex-col gap-2 pt-3 border-t border-[#e8e6e1]/12">
+              <div className="text-xs font-medium text-[#c5c9d0]">Full Backup (Monsters, Sounds & Progress)</div>
+              <input
+                ref={backupInputRef}
+                type="file"
+                accept=".json,application/json"
+                className="hidden"
+                aria-label="Restore game backup JSON"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  setRestoring(true);
+                  setBackupStatus(null);
+                  onImportBackup(file)
+                    .then((msg) => setBackupStatus({ kind: 'ok', text: msg }))
+                    .catch((err) =>
+                      setBackupStatus({
+                        kind: 'err',
+                        text: err instanceof Error ? err.message : 'Failed to restore backup.',
+                      }),
+                    )
+                    .finally(() => setRestoring(false));
+                }}
+              />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    try {
+                      const fn = onExportBackup();
+                      setBackupStatus({ kind: 'ok', text: `Saved ${fn}` });
+                    } catch {
+                      setBackupStatus({ kind: 'err', text: 'Backup export failed.' });
+                    }
+                  }}
+                  className="flex items-center justify-center gap-1.5 py-2 px-3 bg-[#161b23] border border-[#e8e6e1]/18 hover:border-[#e8e6e1]/48 text-xs font-medium text-[#e8e6e1] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#7dffb3]" />
+                  <span>Download</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={restoring}
+                  onClick={() => backupInputRef.current?.click()}
+                  className="flex items-center justify-center gap-1.5 py-2 px-3 bg-[#161b23] border border-[#e8e6e1]/18 hover:border-[#e8e6e1]/48 disabled:opacity-50 text-xs font-medium text-[#e8e6e1] cursor-pointer"
+                >
+                  <Upload className="w-3.5 h-3.5 text-[#86f2ff]" />
+                  <span>{restoring ? 'Loading...' : 'Upload'}</span>
+                </button>
+              </div>
+              {backupStatus && (
+                <p
+                  className={`text-[11px] font-medium ${
+                    backupStatus.kind === 'ok' ? 'text-[#7dffb3]' : 'text-[#ff7a82]'
+                  }`}
+                >
+                  {backupStatus.text}
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

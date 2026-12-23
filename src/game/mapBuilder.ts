@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { getPropRotationY, isWallCell, tileToWorld, type MapGridDefinition } from './maps';
+import { getPuzzleKindForLevel } from './puzzles';
 import type { MapMaterialSet } from './textures';
-import type { GraphicsQuality } from '../types/game';
+import type { GraphicsQuality, PuzzleKind } from '../types/game';
 
 export interface FlickerLightEntry {
   light?: THREE.PointLight;
@@ -51,12 +52,27 @@ export interface EscapeDoorVisual {
   light: THREE.PointLight | null;
 }
 
+export interface PuzzleTerminalVisual {
+  id: string;
+  kind: PuzzleKind;
+  x: number;
+  z: number;
+  solved: boolean;
+  group: THREE.Group;
+  screenMat: THREE.MeshStandardMaterial;
+  haloMesh: THREE.Mesh;
+  haloMat: THREE.MeshBasicMaterial;
+  beamMat: THREE.MeshBasicMaterial;
+  light: THREE.PointLight | null;
+}
+
 export interface BuiltMapScene {
   group: THREE.Group;
   flickerLights: FlickerLightEntry[];
   dustPoints: THREE.Points;
   keyPickups: KeyPickupVisual[];
   breakerSwitches: BreakerSwitchVisual[];
+  puzzleTerminals: PuzzleTerminalVisual[];
   bonusTape: BonusTapeVisual | null;
   escapeDoor: EscapeDoorVisual;
   dispose: () => void;
@@ -584,6 +600,83 @@ export function buildMapScene(
     });
   }
 
+  // ---- Build Interactive 3D Puzzle Terminals (X) ----
+  const puzzleTerminals: PuzzleTerminalVisual[] = [];
+  const puzBaseGeo = new THREE.BoxGeometry(1.1, 1.05, 0.72);
+  const puzScreenGeo = new THREE.BoxGeometry(0.92, 0.68, 0.14);
+  const puzHaloGeo = new THREE.TorusGeometry(0.36, 0.045, 8, 24);
+  const puzRingGeo = new THREE.RingGeometry(0.85, 1.02, 28);
+  geometries.push(puzBaseGeo, puzScreenGeo, puzHaloGeo, puzRingGeo);
+
+  for (let i = 0; i < grid.puzzleTiles.length; i++) {
+    const pt = grid.puzzleTiles[i];
+    const { x, z } = tileToWorld(grid, pt.col, pt.row);
+    const kind = getPuzzleKindForLevel(grid.meta.levelNumber + i);
+    const pg = new THREE.Group();
+    pg.position.set(x, 0, z);
+
+    const pedestal = new THREE.Mesh(puzBaseGeo, mats.metal);
+    pedestal.position.y = 0.525;
+    pg.add(pedestal);
+
+    const screenMat = new THREE.MeshStandardMaterial({
+      color: 0xfb923c,
+      emissive: 0xea580c,
+      emissiveIntensity: 2.1,
+      roughness: 0.18,
+      metalness: 0.3,
+    });
+    const haloMat = new THREE.MeshBasicMaterial({
+      color: 0xfdba74,
+      transparent: true,
+      opacity: 0.85,
+    });
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: 0xfb923c,
+      transparent: true,
+      opacity: 0.32,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    extraMaterials.push(screenMat, haloMat, beamMat);
+
+    const monitor = new THREE.Mesh(puzScreenGeo, screenMat);
+    monitor.position.set(0, 1.38, 0);
+    monitor.rotation.x = -0.32;
+    pg.add(monitor);
+
+    const haloMesh = new THREE.Mesh(puzHaloGeo, haloMat);
+    haloMesh.position.set(0, 2.25, 0);
+    pg.add(haloMesh);
+
+    const floorRing = new THREE.Mesh(puzRingGeo, beamMat);
+    floorRing.rotation.x = -Math.PI / 2;
+    floorRing.position.y = 0.04;
+    pg.add(floorRing);
+
+    let pLight: THREE.PointLight | null = null;
+    if (graphicsQuality !== 'low') {
+      pLight = new THREE.PointLight(0xfb923c, 16, 14, 1.6);
+      pLight.position.set(0, 1.9, 0.2);
+      pg.add(pLight);
+    }
+
+    group.add(pg);
+    puzzleTerminals.push({
+      id: `puzzle-${i}`,
+      kind,
+      x,
+      z,
+      solved: false,
+      group: pg,
+      screenMat,
+      haloMesh,
+      haloMat,
+      beamMat,
+      light: pLight,
+    });
+  }
+
   // ---- Build Optional Bonus VHS Signal Tape (T) ----
   let bonusTape: BonusTapeVisual | null = null;
   if (grid.tapeTile) {
@@ -727,6 +820,7 @@ export function buildMapScene(
     dustPoints,
     keyPickups,
     breakerSwitches,
+    puzzleTerminals,
     bonusTape,
     escapeDoor,
     dispose: () => {

@@ -104,15 +104,15 @@ export function GameOverModal({ snapshot, onRetry, onReturnToTitle }: GameOverMo
           <div className="absolute inset-0 vhs-scanlines opacity-40 pointer-events-none" />
         </div>
 
-        <div className="w-full grid grid-cols-4 gap-2 text-center border-y border-[#e8e6e1]/12 py-3.5">
+        <div className="w-full grid grid-cols-5 gap-1.5 text-center border-y border-[#e8e6e1]/12 py-3.5">
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#e8e6e1]">
               {formatSurvivalTime(snapshot.survivedSeconds)}
             </div>
             <div className="text-[10px] text-[#9b8d8f] mt-0.5">Survived</div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#e8e6e1]">
               {snapshot.mode === 'escape' || snapshot.mode === 'multiplayer'
                 ? `${snapshot.keysCollected}/${snapshot.keysRequired}`
                 : formatSurvivalTime(snapshot.bestSeconds)}
@@ -126,18 +126,32 @@ export function GameOverModal({ snapshot, onRetry, onReturnToTitle }: GameOverMo
             </div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#86f2ff]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#86f2ff]">
               {snapshot.breakersFlipped}/{snapshot.breakersRequired}
             </div>
             <div className="text-[10px] text-[#9b8d8f] mt-0.5">Breakers</div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#f5b6ff]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#fdba74]">
+              {snapshot.puzzlesSolved}/{snapshot.puzzlesRequired}
+            </div>
+            <div className="text-[10px] text-[#9b8d8f] mt-0.5">{snapshot.puzzlesRequired === 1 ? 'Puzzle' : 'Puzzles'}</div>
+          </div>
+          <div>
+            <div className="font-mono text-base font-semibold tabular-nums text-[#f5b6ff]">
               {snapshot.tapeCollected ? '1/1' : '0/1'}
             </div>
             <div className="text-[10px] text-[#9b8d8f] mt-0.5">Tape</div>
           </div>
         </div>
+
+        {(snapshot.kills > 0 || snapshot.headshots > 0) && (
+          <div className="w-full flex items-center justify-center gap-4 px-3 py-1.5 bg-[#1c0e10] border border-[#d92632]/35 text-xs font-mono tabular-nums text-[#ffb3b8]">
+            <span>Kills: <strong className="text-white">{snapshot.kills}</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>Headshots: <strong className="text-[#ffd147]">{snapshot.headshots}</strong></span>
+          </div>
+        )}
 
         <div className="w-full flex flex-col gap-2.5">
           <button
@@ -201,32 +215,46 @@ export function VictoryModal({ snapshot, onNextLevel, onReplay, onReturnToTitle 
           </p>
         </div>
 
-        <div className="w-full grid grid-cols-4 gap-2 text-center border-y border-[#e8e6e1]/12 py-3.5">
+        <div className="w-full grid grid-cols-5 gap-1.5 text-center border-y border-[#e8e6e1]/12 py-3.5">
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#e8e6e1]">
               {formatSurvivalTime(snapshot.clearSeconds)}
             </div>
             <div className="text-[10px] text-[#8db09b] mt-0.5">Time</div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#e8e6e1]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#e8e6e1]">
               {snapshot.keysCollected}/{snapshot.keysRequired}
             </div>
             <div className="text-[10px] text-[#8db09b] mt-0.5">Keys</div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#86f2ff]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#86f2ff]">
               {snapshot.breakersFlipped}/{snapshot.breakersRequired}
             </div>
             <div className="text-[10px] text-[#8db09b] mt-0.5">Breakers</div>
           </div>
           <div>
-            <div className="font-mono text-lg font-semibold tabular-nums text-[#f5b6ff]">
+            <div className="font-mono text-base font-semibold tabular-nums text-[#fdba74]">
+              {snapshot.puzzlesSolved}/{snapshot.puzzlesRequired}
+            </div>
+            <div className="text-[10px] text-[#8db09b] mt-0.5">{snapshot.puzzlesRequired === 1 ? 'Puzzle' : 'Puzzles'}</div>
+          </div>
+          <div>
+            <div className="font-mono text-base font-semibold tabular-nums text-[#f5b6ff]">
               {snapshot.tapeCollected ? '1/1' : '0/1'}
             </div>
             <div className="text-[10px] text-[#8db09b] mt-0.5">Tape</div>
           </div>
         </div>
+
+        {(snapshot.kills > 0 || snapshot.headshots > 0) && (
+          <div className="w-full flex items-center justify-center gap-4 px-3 py-1.5 bg-[#0e2017] border border-[#26d975]/35 text-xs font-mono tabular-nums text-[#a6f4c7]">
+            <span>Kills: <strong className="text-white">{snapshot.kills}</strong></span>
+            <span aria-hidden="true">·</span>
+            <span>Headshots: <strong className="text-[#ffd147]">{snapshot.headshots}</strong></span>
+          </div>
+        )}
 
         <div className="w-full flex flex-col gap-2.5">
           {snapshot.nextMapId && nextMeta && (
